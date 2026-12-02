@@ -1,0 +1,2337 @@
+[k]);
+});
+}
+currentLang = localStorage.getItem('app_lang') || 'ar';
+loadTheme();
+applyLanguage();
+loadAppData();
+startLiveClockAndMidnightSync();
+if (data.toolState) {
+applyRestoredToolState(data.toolState);
+}
+if (document.getElementById('tab-archive').classList.contains('active')) {
+loadArchive();
+}
+showToast(currentLang === 'ar' ? 'تمت استعادة كل البيانات وآخر حالة بنجاح ✅' : 'Backup restored ✅', 'success');
+} catch (err) {
+showToast('Error: ' + err.message, 'error');
+}
+};
+reader.readAsText(file);
+event.target.value = '';
+}
+async function loadArchive() {
+let listContainer = document.getElementById('archiveList');
+if (!window.localforage) {
+listContainer.innerHTML = <p style="text-align:center;color:var(--text-muted);font-size:13px">${currentLang === 'ar' ? 'الأرشيف غير متاح حالياً.' : 'Archive unavailable.'}</p>;
+return;
+}
+listContainer.innerHTML = '<p style="text-align:center;color:var(--text-muted)">...</p>';
+let searchQuery = (document.getElementById('archiveSearchInput').value || '').trim().toLowerCase();
+let filterCat = document.getElementById('archiveFilterSelect').value;
+document.getElementById('autoDeleteSelect').value = localStorage.getItem('archiveAutoDelete') || '0';
+try {
+let keys = await localforage.keys();
+keys = keys.filter(k => k !== 'PERSISTENT_OFFICE_QUICK_FILE_V1');
+if (!keys || keys.length === 0) {
+listContainer.innerHTML = <p style="text-align:center;color:var(--text-muted);font-size:13px">${currentLang === 'ar' ? 'الأرشيف فاضي.' : 'Archive is empty.'}</p>;
+return;
+}
+let items = [];
+for (let key of keys) {
+let file = await localforage.getItem(key);
+if (!file) continue;
+if (key.startsWith('TRASH_')) {
+if (filterCat === 'TRASH' || filterCat === 'all') {
+let origKey = key.substring(6);
+let parts = origKey.split('');
+let format = parts.pop();
+parts.pop();
+let category = parts.join('');
+items.push({ key, file: file.file, category: 'TRASH', origCategory: category, timestamp: file.deletedAt || 0, displayDate: new Date(file.deletedAt || 0).toLocaleDateString(currentLang === 'ar' ? 'ar-EG' : 'en-GB', { timeZone: EGYPT_TIMEZONE }), fileName: file.file.name, format, isTrash: true });
+}
+continue;
+}
+let parts = key.split('');
+let format = parts.pop();
+let timestamp = parseInt(parts.pop());
+let category = parts.join('');
+if (!timestamp) continue;
+let dateObj = new Date(timestamp);
+let displayDate = dateObj.toLocaleDateString(currentLang === 'ar' ? 'ar-EG' : 'en-GB', { timeZone: EGYPT_TIMEZONE }) + ' ' + dateObj.toLocaleTimeString(currentLang === 'ar' ? 'ar-EG' : 'en-GB', { hour: '2-digit', minute: '2-digit', timeZone: EGYPT_TIMEZONE });
+let textContent = '';
+if (format === 'txt' && searchQuery) {
+try { textContent = await file.text(); } catch (e) {}
+}
+items.push({ key, file, category, timestamp, displayDate, fileName: file.name, format, textContent, isTrash: false });
+}
+let filtered = items.filter(function (item) {
+let matchCat = (filterCat === 'all') || (item.category === filterCat);
+let matchSearch = (searchQuery === '') || item.category.toLowerCase().includes(searchQuery) || item.displayDate.includes(searchQuery) || item.fileName.toLowerCase().includes(searchQuery) || (item.textContent && item.textContent.toLowerCase().includes(searchQuery));
+return matchCat && matchSearch;
+});
+if (filtered.length === 0) {
+listContainer.innerHTML = <p style="text-align:center;color:var(--text-muted);font-size:13px">${currentLang === 'ar' ? 'لا يوجد نتائج.' : 'No results found.'}</p>;
+return;
+}
+filtered.sort(function (a, b) { return b.timestamp - a.timestamp; });
+if (filterCat === 'all' && !searchQuery) {
+listContainer.innerHTML = '';
+let grouped = {};
+filtered.forEach(function (item) {
+if (!grouped[item.category]) grouped[item.category] = [];
+grouped[item.category].push(item);
+});
+for (let catName in grouped) {
+if (catName === 'TRASH') continue;
+let catItems = grouped[catName];
+let folderDiv = document.createElement('div');
+folderDiv.className = 'archive-folder';
+folderDiv.innerHTML = '<div style="display:flex;align-items:center;gap:12px"><span style="font-size:24px">📁</span><div><div style="font-weight:bold;font-size:15px">' + escapeHtml(catName.replace(//g, ' ')) + '</div><div style="color:var(--text-muted);font-size:12px">' + catItems.length + ' ' + (currentLang === 'ar' ? 'ملف' : 'files') + '</div></div></div><span style="font-size:18px;color:var(--text-muted)">‹</span>';
+folderDiv.onclick = function () { document.getElementById('archiveFilterSelect').value = catName; loadArchive(); };
+listContainer.appendChild(folderDiv);
+}
+let trashCount = (grouped['TRASH'] || []).length;
+if (trashCount > 0) {
+let trashFolder = document.createElement('div');
+trashFolder.className = 'archive-folder';
+trashFolder.style.borderRightColor = 'var(--danger)';
+trashFolder.innerHTML = '<div style="display:flex;align-items:center;gap:12px"><span style="font-size:24px">🗑️</span><div><div style="font-weight:bold;font-size:15px">' + (currentLang === 'ar' ? 'سلة المحذوفات' : 'Trash') + '</div><div style="color:var(--text-muted);font-size:12px">' + trashCount + ' ' + (currentLang === 'ar' ? 'ملف' : 'files') + '</div></div></div><span style="font-size:18px;color:var(--text-muted)">‹</span>';
+trashFolder.onclick = function () { document.getElementById('archiveFilterSelect').value = 'TRASH'; loadArchive(); };
+listContainer.appendChild(trashFolder);
+}
+} else {
+listContainer.innerHTML = <button class="btn btn-sm btn-gray" onclick="document.getElementById('archiveFilterSelect').value='all';document.getElementById('archiveSearchInput').value='';loadArchive();" style="margin-bottom:15px;width:100%">🔙 ${currentLang === 'ar' ? 'عرض كل المجلدات' : 'Show All Folders'}</button>;
+for (let item of filtered) {
+let url = URL.createObjectURL(item.file);
+let previewHtml = '';
+if (item.format === 'img') {
+previewHtml = '<img loading="lazy" src="' + url + '" style="width:100%; border-radius:8px; margin-top:5px;" onclick="window.open(\'' + url + '\',\'_blank\')">';
+} else if (item.format === 'txt') {
+let txtVal = item.textContent || await item.file.text().catch(() => '');
+let safeText = escapeHtml(txtVal);
+previewHtml = '<div style="background:var(--surface-soft);padding:15px;border-radius:8px;font-family:monospace;color:var(--text);font-size:13px;border:1px solid var(--border);white-space:pre-wrap;max-height:250px;overflow-y:auto;text-align:left;direction:rtl">' + safeText + '</div>';
+}
+let itemDiv = document.createElement('div');
+itemDiv.className = 'archive-item';
+itemDiv.style.background = 'var(--card-bg)';
+itemDiv.style.padding = '15px';
+itemDiv.style.borderRadius = '12px';
+itemDiv.style.marginBottom = '10px';
+itemDiv.style.border = '1px solid var(--border)';
+if (item.isTrash) itemDiv.style.borderRight = '3px solid var(--danger)';
+itemDiv.innerHTML = '<div class="archive-header" style="margin-bottom:8px; display:flex; justify-content:space-between;"><span style="font-weight:bold;color:var(--text)">' + (item.isTrash ? '🗑️ ' : '') + escapeHtml(item.category.replace(//g, ' ')) + '</span><span style="color:var(--text-muted);font-size:11px;direction:ltr">' + item.displayDate + '</span></div>' + previewHtml + '<div class="row" style="margin-top:10px;margin-bottom:0">' + (item.isTrash ? '<button class="btn btn-sm" style="margin-bottom:0;background:var(--success);color:#0f172a" onclick="restoreTrash(\'' + item.key + '\')">♻️ ' + (currentLang === 'ar' ? 'استعادة' : 'Restore') + '</button><button class="btn btn-sm btn-danger" style="margin-bottom:0" onclick="deletePermanently(\'' + item.key + '\')">🗑️ ' + (currentLang === 'ar' ? 'حذف نهائي' : 'Delete Permanently') + '</button>' : '<button class="btn btn-sm btn-gray" style="margin-bottom:0" onclick="downloadLocalFile(\'' + item.key + '\',\'' + item.fileName + '\')">📥 ' + (currentLang === 'ar' ? 'تحميل' : 'Download') + '</button><button class="btn btn-sm btn-danger" style="margin-bottom:0" onclick="deleteLocalFile(\'' + item.key + '\')">🗑️ ' + (currentLang === 'ar' ? 'حذف' : 'Delete') + '</button>') + '</div>';
+listContainer.appendChild(itemDiv);
+}
+}
+} catch (error) {
+listContainer.innerHTML = '<p style="text-align:center;color:var(--danger)">' + escapeHtml(error.message) + '</p>';
+}
+}
+async function downloadLocalFile(key, filename) {
+if (!window.localforage) return;
+try {
+let file = await localforage.getItem(key);
+if (!file) return;
+if (file.file) file = file.file;
+let url = URL.createObjectURL(file);
+let a = document.createElement('a');
+a.href = url;
+a.download = filename;
+document.body.appendChild(a);
+a.click();
+document.body.removeChild(a);
+setTimeout(() => URL.revokeObjectURL(url), 2000);
+showToast(currentLang === 'ar' ? 'تم بدء التنزيل' : 'Download started', 'success');
+} catch (error) {
+showToast(currentLang === 'ar' ? 'فشل التنزيل' : 'Download failed', 'error');
+}
+}
+async function deleteLocalFile(key) {
+if (!window.localforage) return;
+if (!confirm(currentLang === 'ar' ? 'نقل لسلة المحذوفات؟' : 'Move to trash?')) return;
+try {
+let file = await localforage.getItem(key);
+if (file) {
+await localforage.setItem('TRASH_' + key, { file: file, deletedAt: Date.now() });
+}
+await localforage.removeItem(key);
+showToast(currentLang === 'ar' ? 'نُقل للسلة 🗑️' : 'Moved to trash 🗑️', 'success');
+loadArchive();
+} catch (error) {
+showToast(currentLang === 'ar' ? 'فشل الحذف' : 'Delete failed', 'error');
+}
+}
+async function restoreTrash(trashKey) {
+if (!window.localforage) return;
+try {
+let item = await localforage.getItem(trashKey);
+if (!item) return;
+let origKey = trashKey.substring(6);
+await localforage.setItem(origKey, item.file);
+await localforage.removeItem(trashKey);
+showToast(currentLang === 'ar' ? 'تم الاستعادة ✅' : 'Restored ✅', 'success');
+loadArchive();
+} catch (e) {
+showToast('Error', 'error');
+}
+}
+async function deletePermanently(trashKey) {
+if (!window.localforage) return;
+if (!confirm(currentLang === 'ar' ? 'حذف نهائي؟ لا يمكن الاستعادة!' : 'Delete permanently?')) return;
+try {
+await localforage.removeItem(trashKey);
+showToast(currentLang === 'ar' ? 'تم الحذف النهائي' : 'Deleted permanently', 'success');
+loadArchive();
+} catch (e) {
+showToast('Error', 'error');
+}
+}
+let crmCustomers = [];
+function loadCrmData() {
+try {
+crmCustomers = JSON.parse(localStorage.getItem('crm_v6')) || [];
+if (!Array.isArray(crmCustomers)) crmCustomers = [];
+crmCustomers.forEach(c => {
+if (!c.tags) c.tags = [];
+if (c.code === undefined) c.code = '';
+});
+} catch (e) {
+crmCustomers = [];
+}
+}
+function normalizeLimitToK(amountVal) {
+let num = parseFloat(amountVal) || 0;
+if (num <= 0) return 0;
+return num >= 1000 ? Math.round(num / 1000) : Math.round(num);
+}
+function syncActivatedCustomerToReport(customer) {
+if (!customer) return;
+let currentDaily = [];
+try {
+currentDaily = JSON.parse(localStorage.getItem('dailyCustomers') || '[]');
+if (!Array.isArray(currentDaily)) currentDaily = [];
+} catch (e) {
+currentDaily = [];
+}
+const cleanCode = ((customer.code || '').toString().trim()) || String(customer.id);
+const limitK = normalizeLimitToK(customer.amount);
+const alreadyExists = currentDaily.some(item =>
+(String(item.id).trim() && String(item.id).trim() === cleanCode) ||
+(item.name && customer.name && item.name.trim().toLowerCase() === customer.name.trim().toLowerCase() && item.limit === limitK)
+);
+if (!alreadyExists) {
+currentDaily.push({
+name: customer.name || (currentLang === 'ar' ? 'بدون اسم' : 'Unnamed'),
+id: cleanCode,
+nid: '',
+location: 'MENOUFIA',
+limit: limitK
+});
+localStorage.setItem('dailyCustomers', JSON.stringify(currentDaily));
+dailyCustomers = currentDaily;
+if (typeof updateUI === 'function') updateUI();
+showToast(currentLang === 'ar' ? تم ترحيل "${customer.name}" للريبورت اليومي ✅ : Synced "${customer.name}" to daily report ✅, 'success');
+}
+}
+function addCustomerCrm() {
+let name = document.getElementById('custNameCrm').value.trim();
+let phone = document.getElementById('custPhone').value.trim();
+let code = document.getElementById('custCodeCrm') ? document.getElementById('custCodeCrm').value.trim() : '';
+let amount = parseFloat(document.getElementById('custLoanAmount').value) || 0;
+let followup = document.getElementById('custFollowup').value;
+let notes = document.getElementById('custNotes').value.trim();
+let tagsSel = document.getElementById('custTags');
+let tags = Array.from(tagsSel.selectedOptions).map(o => o.value);
+if (!name || !phone) {
+showToast(currentLang === 'ar' ? 'اكتب الاسم والتليفون!' : 'Enter name and phone!', 'error');
+return;
+}
+crmCustomers.unshift({
+id: Date.now(),
+name,
+code,
+phone,
+amount,
+followupDate: followup,
+status: 'waiting',
+notes,
+location: '',
+tags,
+dateAdded: getLocalIsoDateStr(),
+dateActivated: ''
+});
+localStorage.setItem('crm_v6', JSON.stringify(crmCustomers));
+['custNameCrm', 'custPhone', 'custCodeCrm', 'custLoanAmount', 'custFollowup', 'custNotes'].forEach(id => {
+const el = document.getElementById(id);
+if (el) el.value = '';
+});
+tagsSel.selectedIndex = -1;
+renderCrm();
+updateCrmBadge();
+showToast(currentLang === 'ar' ? 'تم إضافة العميل ✅' : 'Customer added ✅', 'success');
+}
+function changeStatus(id, newStatus) {
+let i = crmCustomers.findIndex(c => c.id === id);
+if (i !== -1) {
+crmCustomers[i].status = newStatus;
+if (newStatus === 'activated') {
+if (!crmCustomers[i].dateActivated) {
+crmCustomers[i].dateActivated = getLocalIsoDateStr();
+}
+syncActivatedCustomerToReport(crmCustomers[i]);
+}
+localStorage.setItem('crm_v6', JSON.stringify(crmCustomers));
+renderCrm();
+updateCrmBadge();
+}
+}
+function deleteCrmCustomer(id) {
+if (confirm(currentLang === 'ar' ? 'متأكد؟' : 'Are you sure?')) {
+crmCustomers = crmCustomers.filter(c => c.id !== id);
+localStorage.setItem('crm_v6', JSON.stringify(crmCustomers));
+renderCrm();
+updateCrmBadge();
+}
+}
+function saveLocation(id) {
+if (navigator.geolocation) {
+navigator.geolocation.getCurrentPosition(function (pos) {
+let mapLink = 'https://maps.google.com/?q=' + pos.coords.latitude + ',' + pos.coords.longitude;
+let i = crmCustomers.findIndex(c => c.id === id);
+if (i !== -1) {
+crmCustomers[i].location = mapLink;
+localStorage.setItem('crm_v6', JSON.stringify(crmCustomers));
+renderCrm();
+showToast(currentLang === 'ar' ? 'تم حفظ الموقع ✅' : 'Location saved ✅', 'success');
+}
+}, function () {
+showToast(currentLang === 'ar' ? 'لازم تسمح بالموقع' : 'Allow location access', 'error');
+});
+} else {
+showToast('Unsupported', 'error');
+}
+}
+function saveContact(id) {
+let c = crmCustomers.find(x => x.id === id);
+if (!c || !c.phone) {
+showToast(currentLang === 'ar' ? 'لا يوجد رقم للحفظ' : 'No phone number', 'error');
+return;
+}
+let vcard = BEGIN:VCARD\nVERSION:3.0\nFN:${c.name}\nTEL;TYPE=CELL:${c.phone}\nEND:VCARD;
+let blob = new Blob([vcard], { type: 'text/vcard' });
+downloadFile(blob, ${c.name}.vcf, 'text/vcard');
+showToast(currentLang === 'ar' ? 'تم تنزيل جهة الاتصال' : 'Contact downloaded', 'success');
+}
+function renderCrm() {
+loadCrmData();
+let list = document.getElementById('customerList');
+if (!list) return;
+let search = (document.getElementById('crmSearch') ? document.getElementById('crmSearch').value.trim().toLowerCase() : '');
+const curr = translations[currentLang]?.curr_egp || 'ج.م';
+if (crmCustomers.length === 0) {
+list.innerHTML = <p style="text-align:center;color:var(--text-muted);font-size:13px">${currentLang === 'ar' ? 'لا يوجد عملاء.' : 'No customers yet.'}</p>;
+document.getElementById('totalActivatedCount').innerText = '0';
+document.getElementById('totalActivatedAmount').innerText = '0';
+return;
+}
+let activated = crmCustomers.filter(c => c.status === 'activated');
+let totalAmt = activated.reduce((s, c) => s + (c.amount || 0), 0);
+document.getElementById('totalActivatedCount').innerText = activated.length;
+document.getElementById('totalActivatedAmount').innerText = totalAmt.toLocaleString() + ' ' + curr;
+let today = getLocalIsoDateStr();
+let filtered = crmCustomers.filter(c => !search || (c.name || '').toLowerCase().includes(search) || (c.code || '').toString().toLowerCase().includes(search) || (c.phone || '').includes(search) || (c.notes || '').toLowerCase().includes(search));
+filtered.sort((a, b) => (a.followupDate || '9999-12-31').localeCompare(b.followupDate || '9999-12-31'));
+let htmlChunks = [];
+filtered.forEach(function (c) {
+let phoneStr = c.phone ? c.phone.toString() : '';
+let cleanPhone = phoneStr.replace(/[^0-9+]/g, '');
+let waPhone = formatPhone(phoneStr);
+let greeting = currentLang === 'ar' ? ('أهلاً ' + (c.name || 'عميلنا') + ' في Seven Finance 🚀\n\nأنا محمد واجح. كيف أساعدك؟') : ('Hello ' + (c.name || 'Client') + ' from Seven Finance 🚀\n\nI am Mohamed Wageh. How can I help you?');
+let codeHtml = c.code ? '<div style="font-size:11px;color:var(--primary);font-weight:800;margin-bottom:4px;">🔢 ' + (currentLang === 'ar' ? 'كود: ' : 'Code: ') + escapeHtml(String(c.code)) + '</div>' : '';
+let followupHTML = c.followupDate ? '<div style="font-size:12px;color:' + (c.followupDate <= today ? 'var(--danger)' : 'var(--text-muted)') + ';margin-bottom:5px;font-weight:700">📅 ' + (currentLang === 'ar' ? 'متابعة: ' : 'Follow-up: ') + escapeHtml(c.followupDate) + '</div>' : '';
+let locHTML = c.location ? '<div style="font-size:12px;margin-bottom:5px;font-weight:700"><a href="' + escapeHtml(c.location) + '" target="_blank" style="color:var(--gold)">📍 ' + (currentLang === 'ar' ? 'الموقع' : 'Location') + '</a></div>' : '';
+let notesHTML = c.notes ? '<div class="crm-notes">📝 ' + escapeHtml(c.notes) + '</div>' : '';
+let tagsHTML = (c.tags && c.tags.length) ? '<div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px;">' + c.tags.map(t => {
+let bg = 'var(--surface-soft)';
+if (t === 'VIP') bg = 'var(--gold-soft)';
+else if (t === 'Hot') bg = 'rgba(220,38,38,0.12)';
+else if (t === 'New') bg = 'var(--primary-soft)';
+return '<span style="font-size:10px;padding:2px 8px;border-radius:10px;background:' + bg + ';color:var(--text);border:1px solid var(--border);font-weight:800;">' + escapeHtml(t) + '</span>';
+}).join('') + '</div>' : '';
+htmlChunks.push('<div class="customer-card status-' + c.status + '"><div class="crm-header"><div><div class="crm-name">' + escapeHtml(c.name || (currentLang === 'ar' ? 'بدون اسم' : 'Unnamed')) + '</div>' + codeHtml + '<div class="crm-phone-row"><span class="crm-phone">' + escapeHtml(phoneStr) + '</span><a href="tel:' + cleanPhone + '" class="quick-action quick-call" title="Call">📞</a><a href="[https://wa.me/](https://wa.me/)' + waPhone + '?text=' + encodeURIComponent(greeting) + '" target="_blank" class="quick-action quick-wa" title="WhatsApp">💬</a><button onclick="saveLocation(' + c.id + ')" class="quick-action quick-gps" title="GPS">📍</button><button onclick="saveContact(' + c.id + ')" class="quick-action quick-save" title="Save Contact">📥</button></div>' + tagsHTML + '</div><button class="btn-delete-crm" style="background:transparent;border:none;color:var(--danger);font-size:18px;cursor:pointer;" onclick="deleteCrmCustomer(' + c.id + ')">🗑️</button></div><div class="crm-amount">💰 ' + (c.amount ? c.amount.toLocaleString() + ' ' + curr + ' (' + normalizeLimitToK(c.amount) + 'K)' : (currentLang === 'ar' ? 'غير محدد' : 'Not set')) + '</div>' + locHTML + followupHTML + notesHTML + '<div class="crm-actions"><button class="action-status-btn ' + (c.status === 'waiting' ? 'active active-waiting' : '') + '" onclick="changeStatus(' + c.id + ',\'waiting\')">⏳ ' + (currentLang === 'ar' ? 'انتظار' : 'Waiting') + '</button><button class="action-status-btn ' + (c.status === 'activated' ? 'active active-activated' : '') + '" onclick="changeStatus(' + c.id + ',\'activated\')">✅ ' + (currentLang === 'ar' ? 'تفعيل' : 'Activated') + '</button><button class="action-status-btn ' + (c.status === 'rejected' ? 'active active-rejected' : '') + '" onclick="changeStatus(' + c.id + ',\'rejected\')">❌ ' + (currentLang === 'ar' ? 'مرفوض' : 'Rejected') + '</button><button class="action-status-btn ' + (c.status === 'no-answer' ? 'active active-no-answer' : '') + '" onclick="changeStatus(' + c.id + ',\'no-answer\')">📵 ' + (currentLang === 'ar' ? 'مردش' : 'No Answer') + '</button><button class="action-status-btn ' + (c.status === 'not-interested' ? 'active active-not-interested' : '') + '" onclick="changeStatus(' + c.id + ',\'not-interested\')">🚫 ' + (currentLang === 'ar' ? 'مش عاوز' : 'Not Interested') + '</button></div></div>');
+});
+list.innerHTML = htmlChunks.join('');
+}
+function updateCrmBadge() {
+let today = getLocalIsoDateStr();
+let due = crmCustomers.filter(c => c.followupDate && c.followupDate <= today && c.status === 'waiting').length;
+let badge = document.getElementById('crmBadge');
+if (badge) {
+if (due > 0) {
+badge.style.display = 'inline-block';
+badge.textContent = due;
+} else {
+badge.style.display = 'none';
+}
+}
+}
+function buildOnboardingMessage(clientName = '') {
+if (currentLang === 'en') {
+const nameGreeting = clientName ?  ${clientName} : '';
+return Hello${nameGreeting} 🌟\nRegarding applying with us, it starts simply with your national ID.\n\nCurrently required:\n• Clear front and back photos of your National ID to verify address and job.\n• If available, a club membership card, medical insurance card, or car license is helpful to speed up the process.\n\nOnce you send the photos, we will review your details right away and update you on the next step. Happy to help with any questions!;
+}
+const nameGreeting = clientName ?  يا أستاذ/ة ${clientName} : '';
+return `أهلاً بحضرتك${nameGreeting} 🌟
+بخصوص التقديم معانا، الموضوع بسيط ومبدئياً بيكون بالبطاقة الشخصية.
+المطلوب حالياً:
+• صورة وش البطاقة وضهر البطاقة (واضحتين) لمراجعة العنوان والوظيفة.
+• ولو متاح عند حضرتك كارنيه نادي، أو تأمين صحي (ميديكال)، أو رخصة عربية يُفضل إرفاقهم لتسهيل الإجراء.
+أول ما تبعت الصور هنراجع البيانات فوراً ونبلغ حضرتك بالخطوة التالية. تحت أمرك في أي استفسار!`;
+}
+function sendOnboardingWhatsApp(clientName = '', clientPhone = '') {
+const msg = buildOnboardingMessage(clientName);
+openWhatsApp(clientPhone, msg);
+}
+function copyOnboardingMessage(clientName = '') {
+const msg = buildOnboardingMessage(clientName);
+copyToClipboard(msg).then(ok => {
+showToast(
+ok
+? (currentLang === 'ar' ? 'تم نسخ رسالة التقديم ✅' : 'Onboarding message copied ✅')
+: (currentLang === 'ar' ? 'تعذر النسخ' : 'Copy failed'),
+ok ? 'success' : 'error'
+);
+});
+}
+function bulkWhatsApp() {
+let msg = prompt(currentLang === 'ar' ? 'اكتب الرسالة اللي هتبعتها لكل العملاء:\n(استخدم {name} لاسم العميل)' : 'Enter message for customers:\n(Use {name} for customer name)', currentLang === 'ar' ? 'أهلاً {name}، عندنا عروض جديدة! تواصل معايا.' : 'Hello {name}, we have new offers! Contact me.');
+if (!msg) return;
+let status = prompt('Status:\n1- waiting\n2- activated\n3- no-answer\n4- all', '1');
+let statuses = { 1: 'waiting', 2: 'activated', 3: 'no-answer', 4: 'all' };
+let targetStatus = statuses[parseInt(status)] || 'waiting';
+let targets = crmCustomers.filter(c => targetStatus === 'all' || c.status === targetStatus);
+if (!targets.length) {
+showToast(currentLang === 'ar' ? 'مفيش عملاء في الحالة دي' : 'No matching customers', 'error');
+return;
+}
+if (!confirm(currentLang === 'ar' ? 'هتفتح ' + targets.length + ' شات واتساب. متأكد؟' : 'Open ' + targets.length + ' WhatsApp chats?')) return;
+targets.forEach((c, i) => {
+setTimeout(() => { openWhatsApp(c.phone, msg.replace(/{name}/g, c.name)); }, i * 1500);
+});
+showToast(currentLang === 'ar' ? 'جاري الفتح...' : 'Opening...', 'info');
+}
+function smartPasteNameCode() {
+let text = prompt(currentLang === 'ar' ? "الصق رسالة الواتساب هنا (هناخد الاسم والكود بس):" : "Paste WhatsApp message here:");
+if (!text) return;
+let codeMatch = text.match(/\d+/);
+let code = codeMatch ? codeMatch[0] : '';
+let name = text.replace(/\d+/g, '').replace(/(كود|Code|اسم|Name|:)/gi, '').replace(/\s+/g, ' ').trim();
+if (code) document.getElementById('custID').value = code;
+if (name) document.getElementById('custName').value = name;
+showToast(currentLang === 'ar' ? 'تم سحب الاسم والكود!' : 'Extracted name & code!', 'success');
+}
+function toggleSettings() {
+let a = document.getElementById('settingsArea');
+a.style.display = a.style.display === 'block' ? 'none' : 'block';
+}
+function saveSettings() {
+localStorage.setItem('baseCount', parseInt(document.getElementById('startCount').value) || 0);
+localStorage.setItem('baseLimit', parseInt(document.getElementById('startLimit').value) || 0);
+updateUI();
+}
+function saveReportInputs() {
+localStorage.setItem('appCount', document.getElementById('appCount').value || '');
+localStorage.setItem('appLimit', document.getElementById('appLimit').value || '');
+localStorage.setItem('rejCount', document.getElementById('rejCount').value || '');
+const visEl = document.getElementById('visitedCount');
+if (visEl) localStorage.setItem('visitedCount', visEl.value || '');
+}
+function checkDateAndReset() {
+const dStr = getLocalIsoDateStr();
+const mStr = dStr.substring(0, 7);
+let sDate = localStorage.getItem('lastActiveDate');
+let sMonth = localStorage.getItem('lastActiveMonth');
+if (!sDate || !sMonth) {
+localStorage.setItem('lastActiveDate', dStr);
+localStorage.setItem('lastActiveMonth', mStr);
+return;
+}
+if (sMonth !== mStr) {
+localStorage.setItem('baseCount', 0);
+localStorage.setItem('baseLimit', 0);
+localStorage.setItem('dailyCustomers', '[]');
+setTimeout(() => showToast(currentLang === 'ar' ? '📅 شهر جديد! التوتال اتصفر' : '📅 New month!', 'info'), 500);
+} else if (sDate !== dStr) {
+localStorage.setItem('dailyCustomers', '[]');
+setTimeout(() => showToast(currentLang === 'ar' ? '☀️ يوم جديد! التوتال محفوظ' : '☀️ New day!', 'info'), 500);
+}
+localStorage.setItem('lastActiveDate', dStr);
+localStorage.setItem('lastActiveMonth', mStr);
+}
+function getAutoAchieved() {
+const selectedDate = document.getElementById('reportDate')?.value || getLocalIsoDateStr();
+const monthStr = selectedDate.substring(0, 7);
+const sCount = parseInt(localStorage.getItem('baseCount')) || 0;
+let log = [];
+try { log = JSON.parse(localStorage.getItem('dailyLog_v1') || '[]'); } catch (e) { log = []; }
+const mapByDate = new Map();
+log.filter(e => e.date && e.date.startsWith(monthStr)).forEach(e => {
+const cnt = (e.customers && e.customers.length) ? e.customers.length : (parseInt(e.dCount) || 0);
+mapByDate.set(e.date, cnt);
+});
+if (selectedDate.startsWith(monthStr)) {
+mapByDate.set(selectedDate, dailyCustomers.length);
+}
+let monthActCount = 0;
+mapByDate.forEach(v => { monthActCount += v; });
+return sCount + monthActCount;
+}
+function getAutoLimit() {
+const selectedDate = document.getElementById('reportDate')?.value || getLocalIsoDateStr();
+const monthStr = selectedDate.substring(0, 7);
+const sLimit = parseInt(localStorage.getItem('baseLimit')) || 0;
+let log = [];
+try { log = JSON.parse(localStorage.getItem('dailyLog_v1') || '[]'); } catch (e) { log = []; }
+const mapByDate = new Map();
+log.filter(e => e.date && e.date.startsWith(monthStr)).forEach(e => {
+const lim = (e.customers && e.customers.length) ? e.customers.reduce((s, c) => s + (parseInt(c.limit) || 0), 0) : (parseInt(e.dLimit) || 0);
+mapByDate.set(e.date, lim);
+});
+if (selectedDate.startsWith(monthStr)) {
+mapByDate.set(selectedDate, dailyCustomers.reduce((s, c) => s + (parseInt(c.limit) || 0), 0));
+}
+let logLimit = 0;
+mapByDate.forEach(v => { logLimit += v; });
+return sLimit + logLimit;
+}
+function addCustomer() {
+let name = document.getElementById('custName').value.trim();
+let id = document.getElementById('custID').value.trim();
+let limit = parseInt(document.getElementById('custLimit').value) || 0;
+let nid = document.getElementById('custNID').value.trim();
+let loc = document.getElementById('custLocation').value.trim() || 'MENOUFIA';
+if (!name && !id && !limit) {
+showToast(currentLang === 'ar' ? 'ادخل بيانات العميل أولاً' : 'Enter customer data first', 'error');
+return;
+}
+dailyCustomers.push({ name, id, nid, location: loc, limit });
+localStorage.setItem('dailyCustomers', JSON.stringify(dailyCustomers));
+['custName', 'custID', 'custLimit', 'custNID'].forEach(k => document.getElementById(k).value = '');
+updateUI();
+renderRangeIdClients();
+showToast(currentLang === 'ar' ? 'تم إضافة العميل ✅' : 'Customer added ✅', 'success');
+}
+function removeCustomer(idx) {
+dailyCustomers.splice(idx, 1);
+localStorage.setItem('dailyCustomers', JSON.stringify(dailyCustomers));
+updateUI();
+renderRangeIdClients();
+showToast(currentLang === 'ar' ? 'تم الحذف' : 'Removed', 'info');
+}
+function clearTodayCustomers() {
+if (confirm(currentLang === 'ar' ? 'تفريغ عملاء اليوم فقط؟' : 'Clear today's customers only?')) {
+dailyCustomers = [];
+localStorage.setItem('dailyCustomers', '[]');
+updateUI();
+renderRangeIdClients();
+showToast(currentLang === 'ar' ? 'تم تفريغ اليوم ✅' : 'Today cleared ✅', 'success');
+}
+}
+function formatDateDisplay(val) {
+if (!val) return '';
+let p = val.split('-');
+return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : val;
+}
+function generateReportText() {
+let dVal = document.getElementById('reportDate').value;
+let d = formatDateDisplay(dVal);
+let dCount = dailyCustomers.length;
+let dLimit = dailyCustomers.reduce((s, c) => s + c.limit, 0);
+let sCount = parseInt(localStorage.getItem('baseCount')) || 0;
+let sLimit = parseInt(localStorage.getItem('baseLimit')) || 0;
+let mCount = getAutoAchieved();
+let mLimit = getAutoLimit();
+let appC = parseInt(document.getElementById('appCount').value) || 0;
+let appL = parseInt(document.getElementById('appLimit').value) || 0;
+let rejC = parseInt(document.getElementById('rejCount').value) || 0;
+let visEl = document.getElementById('visitedCount');
+let visManual = visEl && visEl.value.trim() !== '' ? (parseInt(visEl.value) || 0) : null;
+let visTotal = visManual !== null ? visManual : (dCount + appC + rejC);
+let txt = "WAGEH │ Menoufia\n📅 Date: " + d + "\n\n";
+if (dailyCustomers.length > 0) {
+txt += "Activated (" + String(dCount).padStart(2, '0') + " Customers):\n";
+dailyCustomers.forEach((c, i) => {
+txt += (i + 1) + "- " + (c.name || '-') + " | Code: " + (c.id || '-') + " | Limit: " + c.limit + "K | NID: " + (c.nid || '-') + " | " + (c.location || 'MENOUFIA') + "\n";
+});
+txt += "\n";
+} else {
+txt += "Activated (00 Customers)\n\n";
+}
+txt += "Approved: " + String(appC).padStart(2, '0') + " (" + appL + "K)\n";
+txt += "Visited: " + String(visTotal).padStart(2, '0') + "\n";
+txt += "Rejected: " + String(rejC).padStart(2, '0') + "\n\n";
+txt += "--------------------\n";
+txt += "Summary:\n";
+txt += "Today: " + String(dCount).padStart(2, '0') + " Customers (" + dLimit + "K)\n";
+txt += "Total Monthly: " + String(mCount).padStart(2, '0') + " Customers (" + mLimit + "K)";
+if (sCount > 0 || sLimit > 0) txt += " [Base: " + sCount + " | " + sLimit + "K]";
+return txt;
+}
+function updateUI() {
+let dCount = dailyCustomers.length;
+let dLimit = dailyCustomers.reduce((s, c) => s + c.limit, 0);
+let sCount = parseInt(localStorage.getItem('baseCount')) || 0;
+let sLimit = parseInt(localStorage.getItem('baseLimit')) || 0;
+let mCount = getAutoAchieved();
+let mLimit = getAutoLimit();
+let appC = parseInt(document.getElementById('appCount').value) || 0;
+let appL = parseInt(document.getElementById('appLimit').value) || 0;
+let rejC = parseInt(document.getElementById('rejCount').value) || 0;
+let visEl = document.getElementById('visitedCount');
+let visManual = visEl && visEl.value.trim() !== '' ? (parseInt(visEl.value) || 0) : null;
+let visTotal = visManual !== null ? visManual : (dCount + appC + rejC);
+document.getElementById('dailyCount').innerText = String(dCount).padStart(2, '0');
+document.getElementById('dailyLimits').innerText = dLimit + 'K';
+document.getElementById('monthlyCount').innerText = String(mCount).padStart(2, '0');
+document.getElementById('monthlyLimits').innerText = mLimit + 'K';
+document.getElementById('monthlyCountBreakdown').innerText = (sCount > 0 || sLimit > 0) ? ('Base: ' + sCount + ' (' + sLimit + 'K)') : '';
+let dVal = document.getElementById('reportDate').value;
+let d = formatDateDisplay(dVal);
+let html = '<div style="font-weight:900;color:var(--primary);margin-bottom:5px;font-size:13px">WAGEH │ Menoufia</div>';
+html += '<div style="font-weight:800;color:var(--text-muted);margin-bottom:8px;font-size:11px">📅 Date: ' + escapeHtml(d) + '</div>';
+if (dailyCustomers.length > 0) {
+html += '<div class="report-section-title">Activated (' + String(dCount).padStart(2, '0') + ' Customers):</div>';
+dailyCustomers.forEach(function (c, i) {
+const safeName = escapeHtml(c.name || '-');
+const safeCode = escapeHtml(c.id || '-');
+const safeNid = escapeHtml(c.nid || '-');
+const safeLoc = escapeHtml(c.location || 'MENOUFIA');
+html += '<div class="report-item">' +
+'<div class="report-info">' +
+'<div class="report-name">' + (i + 1) + '- ' + safeName + '</div>' +
+'<div class="report-detail">🔢 Code: ' + safeCode + ' | 💰 ' + c.limit + 'K | 🪪 ' + safeNid + ' | 📍 ' + safeLoc + '</div>' +
+'</div>' +
+'<button onclick="removeCustomer(' + i + ')" style="background:none;border:none;color:var(--danger);cursor:pointer;font-size:14px;padding:0 4px;">✖</button>' +
+'</div>';
+});
+} else {
+html += '<div class="report-section-title" style="color:var(--text-muted)">Activated (00 Customers)</div>';
+}
+html += '<div class="report-divider"></div>';
+html += '<div class="report-summary-line">Approved: ' + String(appC).padStart(2, '0') + ' (' + appL + 'K)</div>';
+html += '<div class="report-summary-line">Visited: ' + String(visTotal).padStart(2, '0') + '</div>';
+html += '<div class="report-summary-line">Rejected: ' + String(rejC).padStart(2, '0') + '</div>';
+html += '<div class="report-divider"></div>';
+html += '<div class="report-section-title">Summary:</div>';
+html += '<div class="report-summary-line">Today: ' + String(dCount).padStart(2, '0') + ' Customers (' + dLimit + 'K)</div>';
+html += '<div class="report-summary-line" style="color:var(--success)">Total Monthly: ' + String(mCount).padStart(2, '0') + ' Customers (' + mLimit + 'K)';
+if (sCount > 0 || sLimit > 0) html += ' <span style="font-size:10px;color:var(--text-muted)">[Base: ' + sCount + ' | ' + sLimit + 'K]</span>';
+html += '</div>';
+document.getElementById('reportText').innerHTML = html;
+saveDailyLogSnapshot();
+renderDailyLog();
+updateCommissionTierBar();
+}
+function copyReport() {
+copyToClipboard(generateReportText()).then(ok => showToast(ok ? (currentLang === 'ar' ? 'Copied ✅' : 'Copied ✅') : 'Error', ok ? 'success' : 'error'));
+}
+function copySummaryText() {
+let dCount = dailyCustomers.length;
+let dLimit = dailyCustomers.reduce((s, c) => s + c.limit, 0);
+let mCount = getAutoAchieved();
+let mLimit = getAutoLimit();
+let s = 📊 *Summary*\nToday: ${dCount} (${dLimit}K)\nTotal Monthly: ${mCount} (${mLimit}K);
+copyToClipboard(s).then(ok => showToast(ok ? (currentLang === 'ar' ? 'تم نسخ الملخص ✅' : 'Summary copied ✅') : 'Error', ok ? 'success' : 'error'));
+}
+function shareWhatsApp() {
+openWhatsApp('', generateReportText());
+}
+function saveDailyLogSnapshot() {
+let dateStr = document.getElementById('reportDate').value || getLocalIsoDateStr();
+let dCount = dailyCustomers.length;
+let dLimit = dailyCustomers.reduce((s, c) => s + c.limit, 0);
+let mCount = getAutoAchieved();
+let mLimit = getAutoLimit();
+let appC = parseInt(document.getElementById('appCount').value) || 0;
+let appL = parseInt(document.getElementById('appLimit').value) || 0;
+let rejC = parseInt(document.getElementById('rejCount').value) || 0;
+let log = [];
+try { log = JSON.parse(localStorage.getItem('dailyLog_v1') || '[]'); } catch (e) { log = []; }
+let idx = log.findIndex(e => e.date === dateStr);
+let entry = {
+date: dateStr,
+dCount,
+dLimit,
+mCount,
+mLimit,
+appC,
+appL,
+rejC,
+customers: JSON.parse(JSON.stringify(dailyCustomers))
+};
+if (idx !== -1) log[idx] = entry;
+else log.push(entry);
+log.sort((a, b) => a.date.localeCompare(b.date));
+localStorage.setItem('dailyLog_v1', JSON.stringify(log));
+}
+function onReportDateChange() {
+const dStr = document.getElementById('reportDate')?.value || getLocalIsoDateStr();
+const lookupInput = document.getElementById('lookupDayDate');
+if (lookupInput) lookupInput.value = dStr;
+let log = [];
+try { log = JSON.parse(localStorage.getItem('dailyLog_v1') || '[]'); } catch (e) { log = []; }
+const found = log.find(e => e.date === dStr);
+if (found && Array.isArray(found.customers)) {
+dailyCustomers = JSON.parse(JSON.stringify(found.customers));
+} else if (dStr === getLocalIsoDateStr()) {
+try { dailyCustomers = JSON.parse(localStorage.getItem('dailyCustomers') || '[]'); } catch (e) { dailyCustomers = []; }
+} else {
+dailyCustomers = [];
+}
+if (dStr === getLocalIsoDateStr()) {
+localStorage.setItem('dailyCustomers', JSON.stringify(dailyCustomers));
+}
+updateUI();
+renderRangeIdClients();
+}
+function renderDailyLog() {
+const dateInput = document.getElementById('lookupDayDate');
+const selectedDate = (dateInput && dateInput.value) ? dateInput.value : (document.getElementById('reportDate')?.value || getLocalIsoDateStr());
+if (dateInput && !dateInput.value) dateInput.value = selectedDate;
+let log = [];
+try { log = JSON.parse(localStorage.getItem('dailyLog_v1') || '[]'); } catch (e) { log = []; }
+const monthPrefix = selectedDate.substring(0, 7);
+const sCount = parseInt(localStorage.getItem('baseCount')) || 0;
+const sLimit = parseInt(localStorage.getItem('baseLimit')) || 0;
+const activeReportDate = document.getElementById('reportDate')?.value || getLocalIsoDateStr();
+const dayMap = new Map();
+log.filter(e => e.date && e.date.startsWith(monthPrefix)).forEach(e => {
+const custs = Array.isArray(e.customers) ? e.customers : [];
+const cnt = custs.length || (parseInt(e.dCount) || 0);
+const lim = custs.length ? custs.reduce((s, c) => s + (parseInt(c.limit) || 0), 0) : (parseInt(e.dLimit) || 0);
+dayMap.set(e.date, { date: e.date, count: cnt, limit: lim, customers: custs });
+});
+if (activeReportDate.startsWith(monthPrefix)) {
+const curCnt = dailyCustomers.length;
+const curLim = dailyCustomers.reduce((s, c) => s + (parseInt(c.limit) || 0), 0);
+dayMap.set(activeReportDate, {
+date: activeReportDate,
+count: curCnt,
+limit: curLim,
+customers: JSON.parse(JSON.stringify(dailyCustomers))
+});
+}
+const pickedDayObj = dayMap.get(selectedDate) || { date: selectedDate, count: 0, limit: 0, customers: [] };
+let cumContracts = sCount;
+let cumLimit = sLimit;
+Array.from(dayMap.keys()).sort().forEach(dKey => {
+if (dKey <= selectedDate) {
+const item = dayMap.get(dKey);
+cumContracts += item.count;
+cumLimit += item.limit;
+}
+});
+const dayCountEl = document.getElementById('lookupDayCount');
+const dayLimitEl = document.getElementById('lookupDayLimit');
+const cumContractsEl = document.getElementById('lookupCumulativeContracts');
+const cumLimitEl = document.getElementById('lookupCumulativeLimit');
+const custListEl = document.getElementById('lookupDayCustomersList');
+if (dayCountEl) dayCountEl.textContent = pickedDayObj.count;
+if (dayLimitEl) dayLimitEl.textContent = pickedDayObj.limit + 'K';
+if (cumContractsEl) cumContractsEl.textContent = cumContracts;
+if (cumLimitEl) cumLimitEl.textContent = cumLimit + 'K';
+if (custListEl) {
+if (!pickedDayObj.customers || pickedDayObj.customers.length === 0) {
+custListEl.innerHTML = <div style="text-align:center;color:var(--text-muted);font-size:11px;padding:6px;">${currentLang === 'ar' ? 'لا يوجد عملاء مسجلون في هذا التاريخ.' : 'No customers logged on this date.'}</div>;
+} else {
+custListEl.innerHTML = pickedDayObj.customers.map((c, i) => <div class="lookup-client-row"> <span>${i + 1}- ${escapeHtml(c.name || '-')} <span style="color:var(--text-muted)">(${escapeHtml(c.id || '-')})</span></span> <span style="color:var(--success)">${parseInt(c.limit) || 0}K</span> </div>).join('');
+}
+}
+}
+function getAllLoggedClientsWithDates() {
+let log = [];
+try { log = JSON.parse(localStorage.getItem('dailyLog_v1') || '[]'); } catch (e) { log = []; }
+const mapByDate = new Map();
+log.forEach(entry => {
+if (!entry || !entry.date) return;
+const custs = Array.isArray(entry.customers) ? entry.customers : [];
+mapByDate.set(entry.date, custs);
+});
+const activeReportDate = document.getElementById('reportDate')?.value || getLocalIsoDateStr();
+mapByDate.set(activeReportDate, JSON.parse(JSON.stringify(dailyCustomers || [])));
+const rows = [];
+Array.from(mapByDate.keys()).sort().forEach(dateStr => {
+const custs = mapByDate.get(dateStr) || [];
+custs.forEach((c, idx) => {
+rows.push({
+date: dateStr,
+indexInDay: idx + 1,
+name: (c.name || '').toString().trim(),
+code: (c.id || '').toString().trim(),
+nid: (c.nid || '').toString().trim()
+});
+});
+});
+return rows;
+}
+function getFilteredRangeIdClients() {
+const fromVal = (document.getElementById('rangeFromDate')?.value || '').trim();
+const toVal = (document.getElementById('rangeToDate')?.value || '').trim();
+const q = (document.getElementById('rangeIdFilterInput')?.value || '').trim().toLowerCase();
+const all = getAllLoggedClientsWithDates();
+return all.filter(item => {
+if (fromVal && item.date < fromVal) return false;
+if (toVal && item.date > toVal) return false;
+const hasIdOrCode = Boolean(item.code || item.nid);
+if (!q && !hasIdOrCode) return false;
+if (q) {
+const matchName = item.name.toLowerCase().includes(q);
+const matchCode = item.code.toLowerCase().includes(q);
+const matchNid = item.nid.toLowerCase().includes(q);
+if (!matchName && !matchCode && !matchNid) return false;
+}
+return true;
+});
+}
+function renderRangeIdClients() {
+const listEl = document.getElementById('rangeClientsListContainer');
+const sumEl = document.getElementById('rangeClientsSummaryBar');
+if (!listEl || !sumEl) return;
+const matched = getFilteredRangeIdClients();
+sumEl.textContent = currentLang === 'ar'
+? العملاء المطابقون: ${matched.length}
+: Matching clients: ${matched.length};
+if (!matched.length) {
+listEl.innerHTML = <div style="text-align:center;color:var(--text-muted);font-size:11.5px;padding:12px;font-weight:800;">${currentLang === 'ar' ? 'لا يوجد عملاء بكود/ID في هذه الفترة.' : 'No clients with code/ID in this date range.'}</div>;
+return;
+}
+listEl.innerHTML = matched.map((c, idx) => <div class="range-client-card"> <div class="range-client-main"> <div class="range-client-name">${idx + 1}- ${escapeHtml(c.name || '-')}</div> <div class="range-client-meta">🔢 Code: ${escapeHtml(c.code || '-')} | 🪪 NID: ${escapeHtml(c.nid || '-')}</div> </div> </div>).join('');
+}
+function exportRangeIdClientsToExcel() {
+if (typeof XLSX === 'undefined') {
+showToast(currentLang === 'ar' ? 'مكتبة الإكسيل غير متاحة الآن' : 'Excel library unavailable', 'error');
+return;
+}
+const matched = getFilteredRangeIdClients();
+if (!matched.length) {
+showToast(currentLang === 'ar' ? 'لا يوجد عملاء مطابقون لتصديرهم' : 'No matching clients to export', 'error');
+return;
+}
+const fromVal = document.getElementById('rangeFromDate')?.value || '';
+const toVal = document.getElementById('rangeToDate')?.value || '';
+const rows = matched.map((c, i) => ({
+'#': i + 1,
+'Client Name': c.name || '-',
+'Code / ID': c.code || '-',
+'National ID (NID)': c.nid || '-'
+}));
+const ws = XLSX.utils.json_to_sheet(rows);
+const wb = XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(wb, ws, 'Clients_ID');
+const fileName = Clients_By_ID_${fromVal || 'start'}_to_${toVal || 'end'}.xlsx;
+XLSX.writeFile(wb, fileName);
+showToast(currentLang === 'ar' ? 'تم تحميل شيت الإكسيل بنجاح ✅' : 'Excel sheet downloaded ✅', 'success');
+}
+function exportMonthToExcel() {
+if (typeof XLSX === 'undefined') {
+showToast(currentLang === 'ar' ? 'مكتبة الإكسيل قيد التحميل، حاول مرة أخرى' : 'Excel library loading, try again', 'error');
+return;
+}
+const selectedDate = document.getElementById('reportDate')?.value || getLocalIsoDateStr();
+const monthPrefix = selectedDate.substring(0, 7);
+const sCount = parseInt(localStorage.getItem('baseCount')) || 0;
+const sLimit = parseInt(localStorage.getItem('baseLimit')) || 0;
+const activeReportDate = document.getElementById('reportDate')?.value || getLocalIsoDateStr();
+let log = [];
+try { log = JSON.parse(localStorage.getItem('dailyLog_v1') || '[]'); } catch (e) { log = []; }
+const dayMap = new Map();
+log.filter(e => e.date && e.date.startsWith(monthPrefix)).forEach(e => {
+const custs = Array.isArray(e.customers) ? e.customers : [];
+const cnt = custs.length || (parseInt(e.dCount) || 0);
+const lim = custs.length ? custs.reduce((s, c) => s + (parseInt(c.limit) || 0), 0) : (parseInt(e.dLimit) || 0);
+dayMap.set(e.date, {
+date: e.date,
+count: cnt,
+limit: lim,
+appC: parseInt(e.appC) || 0,
+appL: parseInt(e.appL) || 0,
+rejC: parseInt(e.rejC) || 0,
+customers: custs
+});
+});
+if (activeReportDate.startsWith(monthPrefix)) {
+const curCnt = dailyCustomers.length;
+const curLim = dailyCustomers.reduce((s, c) => s + (parseInt(c.limit) || 0), 0);
+const prev = dayMap.get(activeReportDate) || {};
+dayMap.set(activeReportDate, {
+date: activeReportDate,
+count: curCnt,
+limit: curLim,
+appC: parseInt(document.getElementById('appCount')?.value) || prev.appC || 0,
+appL: parseInt(document.getElementById('appLimit')?.value) || prev.appL || 0,
+rejC: parseInt(document.getElementById('rejCount')?.value) || prev.rejC || 0,
+customers: JSON.parse(JSON.stringify(dailyCustomers))
+});
+}
+const sortedDates = Array.from(dayMap.keys()).sort();
+const dailyRows = [];
+const customersRows = [];
+let cumContracts = sCount;
+let cumLimit = sLimit;
+sortedDates.forEach(dKey => {
+const item = dayMap.get(dKey);
+cumContracts += item.count;
+cumLimit += item.limit;
+dailyRows.push({
+'Date': dKey,
+'Activated Customers': item.count,
+'Activated Limit (K)': item.limit,
+'Cumulative Contracts': cumContracts,
+'Cumulative Limit (K)': cumLimit,
+'Approved Count': item.appC,
+'Approved Limit (K)': item.appL,
+'Rejected Count': item.rejC
+});
+(item.customers || []).forEach((c, idx) => {
+customersRows.push({
+'Date': dKey,
+'#': idx + 1,
+'Client Name': c.name || '',
+'Account / Code': c.id || '',
+'Limit (K)': parseInt(c.limit) || 0,
+'NID': c.nid || '',
+'Location': c.location || 'MENOUFIA'
+});
+});
+});
+if (!dailyRows.length && !customersRows.length) {
+showToast(currentLang === 'ar' ? 'لا يوجد بيانات مسجلة في هذا الشهر' : 'No data recorded for this month', 'error');
+return;
+}
+const wb = XLSX.utils.book_new();
+if (dailyRows.length) {
+const wsDaily = XLSX.utils.json_to_sheet(dailyRows);
+XLSX.utils.book_append_sheet(wb, wsDaily, 'Monthly_Summary');
+}
+if (customersRows.length) {
+const wsCust = XLSX.utils.json_to_sheet(customersRows);
+XLSX.utils.book_append_sheet(wb, wsCust, 'Customers_Detail');
+}
+XLSX.writeFile(wb, Seven_World_Report_${monthPrefix}.xlsx);
+showToast(currentLang === 'ar' ? 'تم تحميل شيت الإكسيل للشهر كامل ✅' : 'Full month Excel sheet downloaded ✅', 'success');
+}
+function shareDailyLogWA() {
+let mCount = getAutoAchieved();
+let mLimit = getAutoLimit();
+let txt = *📊 Seven World — Monthly Summary*\nTotal Monthly: ${mCount} Customers (${mLimit}K);
+openWhatsApp('', txt);
+}
+let contracts = [];
+function loadContracts() {
+try { contracts = JSON.parse(localStorage.getItem('contracts_v1')) || []; } catch (e) { contracts = []; }
+if (!Array.isArray(contracts)) contracts = [];
+}
+function appendContractChecklistNote(type) {
+const noteEl = document.getElementById('contractNote');
+if (!noteEl) return;
+const labels = {
+id_data: currentLang === 'ar' ? 'بطاقة وبيانات' : 'ID & data',
+signs_docs: currentLang === 'ar' ? 'توقيعات ومرفقات' : 'Signatures & docs',
+limit_ok: currentLang === 'ar' ? 'تأكيد الليمت' : 'Limit confirmed'
+};
+const item = labels[type] || '';
+if (!item) return;
+const parts = noteEl.value.split('•').map(s => s.trim()).filter(Boolean);
+if (!parts.includes(item)) parts.push(item);
+noteEl.value = parts.join(' • ');
+}
+function addContract() {
+let count = parseInt(document.getElementById('contractCount').value) || 0;
+let date = document.getElementById('contractDate').value;
+let waybill = document.getElementById('contractWaybill').value.trim();
+let receiver = document.getElementById('contractReceiver').value.trim();
+let status = document.getElementById('contractStatus').value;
+let note = document.getElementById('contractNote').value.trim();
+if (!count || !date || !waybill) {
+showToast(currentLang === 'ar' ? 'ادخل عدد العقود، التاريخ، ورقم البوليصة!' : 'Enter count, date, and waybill!', 'error');
+return;
+}
+contracts.unshift({ id: Date.now(), count, date, waybill, receiver, status, note });
+localStorage.setItem('contracts_v1', JSON.stringify(contracts));
+['contractCount', 'contractWaybill', 'contractReceiver', 'contractNote'].forEach(id => document.getElementById(id).value = '');
+renderContracts();
+updateEmailPreview();
+renderContractDateLookup();
+showToast(currentLang === 'ar' ? 'تم تسجيل وحفظ التسليمة ✅' : 'Delivery saved ✅', 'success');
+}
+function cycleContractStatus(id) {
+let idx = contracts.findIndex(c => c.id === id);
+if (idx === -1) return;
+let order = ['in-transit', 'delivered', 'returned'];
+let cur = order.indexOf(contracts[idx].status || 'in-transit');
+contracts[idx].status = order[(cur + 1) % order.length];
+localStorage.setItem('contracts_v1', JSON.stringify(contracts));
+renderContracts();
+renderContractDateLookup();
+}
+function deleteContract(id) {
+if (confirm(currentLang === 'ar' ? 'حذف التسليمة؟' : 'Delete delivery?')) {
+contracts = contracts.filter(c => c.id !== id);
+localStorage.setItem('contracts_v1', JSON.stringify(contracts));
+renderContracts();
+renderContractDateLookup();
+}
+}
+function getContractStatusLabel(st) {
+if (st === 'delivered') return currentLang === 'ar' ? '✅ تم التسليم' : '✅ Delivered';
+if (st === 'returned') return currentLang === 'ar' ? '↩️ مرتجع' : '↩️ Returned';
+return currentLang === 'ar' ? '🚚 في الطريق' : '🚚 In Transit';
+}
+function renderContracts() {
+loadContracts();
+let list = document.getElementById('contractsList');
+let totalBox = document.getElementById('contractsTotalBox');
+let sumBox = document.getElementById('contractsStatusSummary');
+let lastNote = document.getElementById('lastDeliveryNote');
+if (!list) return;
+if (lastNote) {
+const sortedByDate = [...contracts].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+const latest = sortedByDate[0];
+lastNote.textContent = latest
+? (currentLang === 'ar'
+? 📌 آخر يوم سلمت فيه: ${latest.date} (${latest.count} عقد - ${latest.receiver || 'أرامكس'})
+: 📌 Last delivery: ${latest.date} (${latest.count} deals - ${latest.receiver || 'Aramex'}))
+: (translations[currentLang]?.con_last_init || '📌 آخر يوم سلمت فيه: —');
+}
+if (contracts.length === 0) {
+list.innerHTML = <p style="text-align:center;color:var(--text-muted);font-size:13px">${currentLang === 'ar' ? 'لا يوجد تسليمات.' : 'No deliveries yet.'}</p>;
+if (totalBox) totalBox.innerText = '';
+if (sumBox) sumBox.innerHTML = '';
+return;
+}
+let cTrans = contracts.filter(c => (c.status || 'in-transit') === 'in-transit').reduce((s, c) => s + (c.count || 0), 0);
+let cDeliv = contracts.filter(c => c.status === 'delivered').reduce((s, c) => s + (c.count || 0), 0);
+let cRet = contracts.filter(c => c.status === 'returned').reduce((s, c) => s + (c.count || 0), 0);
+if (sumBox) {
+sumBox.innerHTML = <span class="off-chip">🚚 ${cTrans}</span><span class="off-chip">✅ ${cDeliv}</span><span class="off-chip">↩️ ${cRet}</span>;
+}
+let html = '';
+let totalCount = 0;
+contracts.forEach(function (c) {
+totalCount += (c.count || 0);
+let stLabel = getContractStatusLabel(c.status || 'in-transit');
+html += <div class="contract-card" style="padding:12px;margin-bottom:8px;"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px"><strong style="color:var(--primary);font-size:15px">${c.count} ${currentLang === 'ar' ? 'عقد' : 'Deals'}</strong><span style="font-size:12px;color:var(--text-muted);direction:ltr;font-weight:800">${escapeHtml(c.date)}</span><button onclick="deleteContract(${c.id})" style="background:none;border:none;color:var(--danger);font-size:16px;cursor:pointer">🗑️</button></div><div style="font-size:12px;font-weight:700;margin-bottom:4px">📦 ${currentLang === 'ar' ? 'بوليصة:' : 'Waybill:'} <strong>${escapeHtml(c.waybill)}</strong> ${c.receiver ? '| ' + escapeHtml(c.receiver) : ''}</div><div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:6px;"><button type="button" class="btn-sm btn-gray" style="border-radius:9px;padding:4px 8px;font-size:10px;cursor:pointer;font-weight:800;" onclick="cycleContractStatus(${c.id})">${stLabel}</button>${c.note ? <span style="font-size:11px;color:var(--text-muted);font-weight:700;">📝 ${escapeHtml(c.note)}</span> : ''}</div></div>;
+});
+list.innerHTML = html;
+if (totalBox) totalBox.innerHTML = ${currentLang === 'ar' ? 'إجمالي العقود المسلمة:' : 'Total Delivered Contracts:'} <span style="color:var(--success);font-size:16px">${totalCount}</span> ${currentLang === 'ar' ? 'عقد' : 'Deals'};
+}
+function updateEmailPreview() {
+let dateVal = document.getElementById('emailDate').value;
+let formattedDate = formatDateDisplay(dateVal);
+let subject = 'Submission of Customer Contracts – ' + formattedDate;
+let body = 'Dears,\n\nKindly find attached the scanned copies of customer contracts submitted on ' + formattedDate + '.\n\nBest regards,\nMohamed Wageh';
+document.getElementById('previewSubject').innerText = subject;
+document.getElementById('previewBody').innerText = body;
+}
+function copyEmailText() {
+let subj = document.getElementById('previewSubject').innerText;
+let body = document.getElementById('previewBody').innerText;
+copyToClipboard(Subject: ${subj}\n\n${body}).then(ok => showToast(ok ? (currentLang === 'ar' ? 'تم نسخ الإيميل ✅' : 'Email copied ✅') : 'Error', ok ? 'success' : 'error'));
+}
+function shareToOutlookWithFiles() {
+let subj = document.getElementById('previewSubject').innerText;
+let body = document.getElementById('previewBody').innerText;
+let text = 'Subject: ' + subj + '\n\n' + body;
+let fileInput = document.createElement('input');
+fileInput.type = 'file';
+fileInput.multiple = true;
+fileInput.accept = 'image/*,.pdf,.doc,.docx,.xls,.xlsx';
+fileInput.style.position = 'fixed';
+fileInput.style.top = '-9999px';
+document.body.appendChild(fileInput);
+fileInput.onchange = function () {
+let files = Array.from(fileInput.files);
+document.body.removeChild(fileInput);
+if (files.length && navigator.canShare && navigator.canShare({ files: files })) {
+shareFiles(files, subj, text);
+} else {
+openMailto(subj, body, text);
+}
+};
+fileInput.click();
+}
+function openMailto(subj, body, fullText) {
+let mailto = 'mailto:?subject=' + encodeURIComponent(subj) + '&body=' + encodeURIComponent(body);
+let a = document.createElement('a');
+a.href = mailto;
+a.click();
+showToast(currentLang === 'ar' ? 'تم فتح الإيميل' : 'Email app opened', 'info');
+}
+function renderContractDateLookup() {
+const picker = document.getElementById('contractLookupDate');
+const resultEl = document.getElementById('contractDateLookupResult');
+if (!resultEl) return;
+const targetDate = (picker && picker.value) ? picker.value : (document.getElementById('emailDate')?.value || getLocalIsoDateStr());
+if (picker && !picker.value) picker.value = targetDate;
+loadContracts();
+const matches = contracts.filter(c => c.date === targetDate);
+if (!matches.length) {
+resultEl.innerHTML = <div class="helper-line" style="text-align:center;margin-bottom:0;">${currentLang === 'ar' ? لا يوجد تسليمات مسجلة بتاريخ ${formatDateDisplay(targetDate)}.:No deliveries recorded on ${formatDateDisplay(targetDate)}.}</div>;
+return;
+}
+const totalDeals = matches.reduce((s, c) => s + (parseInt(c.count) || 0), 0);
+resultEl.innerHTML = <div class="helper-line" style="color:var(--primary);margin-bottom:8px;"> ${currentLang === 'ar' ?📅 تاريخ ${formatDateDisplay(targetDate)} — عدد التسليمات: ${matches.length} | إجمالي العقود: ${totalDeals}:📅 Date ${formatDateDisplay(targetDate)} — Deliveries: ${matches.length} | Total Deals: {totalDeals}`}
+</div>
+${matches.map(c => `
+<div class="contract-card" style="padding:10px 12px;margin-bottom:6px;">
+<div style="display:flex;justify-content:space-between;align-items:center;font-weight:800;font-size:12px;">
+<span style="color:var(--primary)">{c.count} ${currentLang === 'ar' ? 'عقد' : 'Deals'} — 📦 {escapeHtml(c.waybill)}</span>
+<span>{getContractStatusLabel(c.status || 'in-transit')}</span>
+</div>
+<div style="font-size:11px;color:var(--text-muted);font-weight:700;margin-top:3px;">
+${c.receiver ? 🏢 ${escapeHtml(c.receiver)} : ''} ${c.note ? • 📝 ${escapeHtml(c.note)} : ''}
+</div>
+</div>
+).join('')} ;
+}
+function shareContractDateLookupWA() {
+const picker = document.getElementById('contractLookupDate');
+const targetDate = (picker && picker.value) ? picker.value : getLocalIsoDateStr();
+loadContracts();
+const matches = contracts.filter(c => c.date === targetDate);
+if (!matches.length) {
+showToast(currentLang === 'ar' ? 'لا يوجد تسليمات في هذا التاريخ للمشاركة' : 'No deliveries on this date to share', 'error');
+return;
+}
+const totalDeals = matches.reduce((s, c) => s + (parseInt(c.count) || 0), 0);
+const lines = [
+*📦 Contracts Delivery — ${formatDateDisplay(targetDate)}*,
+Total: ${totalDeals} Deals (${matches.length} Shipments),
+...matches.map((c, i) => ${i + 1}- ${c.count} Deals | WB: ${c.waybill}${c.receiver ? ' | ' + c.receiver : ''} | ${getContractStatusLabel(c.status || 'in-transit')})
+];
+openWhatsApp('', lines.join('\n'));
+}
+function shareContractsWA() {
+loadContracts();
+if (!contracts.length) {
+showToast(currentLang === 'ar' ? 'لا يوجد عقود للمشاركة' : 'No contracts to share', 'error');
+return;
+}
+let total = contracts.reduce((s, c) => s + (c.count || 0), 0);
+let txt = *📄 سجل تسليمات العقود*\nإجمالي العقود: *${total}*\n\n;
+contracts.forEach((c, i) => {
+txt += ${i + 1}- ${c.count} عقد | بوليصة: ${c.waybill} | ${c.date} | ${getContractStatusLabel(c.status || 'in-transit')}\n;
+});
+openWhatsApp('', txt);
+}
+let wordEditor = document.getElementById('wordEditor');
+let wordFileInput = document.getElementById('wordFileInput');
+if (wordFileInput) {
+wordFileInput.addEventListener('change', function (e) {
+let f = e.target.files[0];
+if (!f) return;
+let n = f.name.toLowerCase();
+if (n.endsWith('.docx')) {
+if (typeof mammoth === 'undefined') {
+showToast(currentLang === 'ar' ? 'قارئ Word غير متاح حالياً' : 'Word reader unavailable', 'error');
+e.target.value = '';
+return;
+}
+let r = new FileReader();
+r.onload = function (ev) {
+mammoth.convertToHtml({ arrayBuffer: ev.target.result })
+.then(res => {
+wordEditor.innerHTML = res.value;
+saveOfficeDrafts();
+showToast(currentLang === 'ar' ? 'تم استيراد Word ✅' : 'Word imported ✅', 'success');
+})
+.catch(() => showToast('Error reading Word file', 'error'));
+};
+r.readAsArrayBuffer(f);
+} else if (n.endsWith('.txt')) {
+let r = new FileReader();
+r.onload = function (ev) {
+wordEditor.innerText = ev.target.result;
+saveOfficeDrafts();
+showToast(currentLang === 'ar' ? 'تم استيراد النص ✅' : 'Text imported ✅', 'success');
+};
+r.readAsText(f);
+}
+e.target.value = '';
+});
+}
+function downloadWord() {
+let h = wordEditor.innerHTML;
+if (!h.trim()) { showToast(currentLang === 'ar' ? 'المستند فاضي!' : 'Document is empty!', 'error'); return; }
+let html = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="[http://www.w3.org/TR/REC-html40](http://www.w3.org/TR/REC-html40)"><head><meta charset="utf-8"><title>Doc</title></head><body>' + h + '</body></html>';
+let blob = new Blob(['\ufeff', html], { type: 'application/msword' });
+downloadFile(blob, 'Document_' + getLocalIsoDateStr() + '.doc', 'application/msword');
+showToast(currentLang === 'ar' ? 'تم تنزيل Word ✅' : 'Word downloaded ✅', 'success');
+}
+function initExcelEditor() {
+let c = document.getElementById('excelEditorContainer');
+if (c.innerHTML.trim() === '') {
+let html = '<table id="excelEditorTable" contenteditable="true" style="width:100%; border-collapse:collapse; color:var(--text); background:var(--card-bg); font-size:12px;">';
+for (let r = 0; r < 5; r++) {
+html += '<tr>';
+for (let col = 0; col < 4; col++) {
+html += '<td style="border:1px solid var(--border); padding:7px;"></td>';
+}
+html += '</tr>';
+}
+html += '</table>';
+c.innerHTML = html;
+}
+}
+function addExcelRow() {
+let t = document.getElementById('excelEditorTable');
+if (!t) { initExcelEditor(); t = document.getElementById('excelEditorTable'); }
+let cols = t.rows[0] ? t.rows[0].cells.length : 4;
+let r = t.insertRow();
+for (let i = 0; i < cols; i++) {
+let c = r.insertCell();
+c.style.cssText = 'border:1px solid var(--border); padding:7px;';
+}
+}
+function addExcelCol() {
+let t = document.getElementById('excelEditorTable');
+if (!t) { initExcelEditor(); t = document.getElementById('excelEditorTable'); }
+for (let i = 0; i < t.rows.length; i++) {
+let c = t.rows[i].insertCell();
+c.style.cssText = 'border:1px solid var(--border); padding:7px;';
+}
+}
+function sumExcelColumn() {
+let t = document.getElementById('excelEditorTable');
+if (!t || !t.rows.length) {
+showToast(currentLang === 'ar' ? 'الجدول فاضي' : 'Table is empty', 'error');
+return;
+}
+const colCount = t.rows[0].cells.length;
+const colIdx = Math.max(0, colCount - 1);
+let total = 0;
+for (let r = 0; r < t.rows.length; r++) {
+const val = parseFloat((t.rows[r].cells[colIdx]?.textContent || '').replace(/[^\d.-]/g, ''));
+if (!isNaN(val)) total += val;
+}
+showToast(currentLang === 'ar' ? مجموع العمود الأخير (${colIdx + 1}): ${total} : Sum of col ${colIdx + 1}: ${total}, 'success');
+}
+function saveOfficeDrafts() {
+if (wordEditor) {
+localStorage.setItem('office_word_draft_v1', wordEditor.innerHTML);
+}
+const matrix = getExcelEditorMatrix();
+if (matrix) {
+localStorage.setItem('office_excel_draft_v1', JSON.stringify(matrix));
+}
+}
+function loadOfficeDrafts() {
+const savedWord = localStorage.getItem('office_word_draft_v1');
+if (wordEditor && savedWord) {
+wordEditor.innerHTML = savedWord;
+}
+const savedExcel = localStorage.getItem('office_excel_draft_v1');
+if (savedExcel) {
+try {
+const matrix = JSON.parse(savedExcel);
+if (Array.isArray(matrix) && matrix.length) {
+applyExcelEditorMatrix(matrix);
+}
+} catch (e) {}
+}
+}
+let excelFileInput = document.getElementById('excelFileInput');
+if (excelFileInput) {
+excelFileInput.addEventListener('change', function (e) {
+let f = e.target.files[0];
+if (!f) return;
+if (typeof XLSX === 'undefined') {
+showToast(currentLang === 'ar' ? 'قارئ Excel قيد التحميل، حاول مرة أخرى' : 'Excel reader loading, try again', 'error');
+e.target.value = '';
+return;
+}
+let r = new FileReader();
+r.onload = function (ev) {
+try {
+let data = new Uint8Array(ev.target.result);
+let wb = XLSX.read(data, { type: 'array' });
+let sheet = wb.Sheets[wb.SheetNames[0]];
+let rows = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+if (!rows.length) return;
+let maxC = Math.max(...rows.map(row => row.length));
+let h = '<table id="excelEditorTable" contenteditable="true" style="width:100%; border-collapse:collapse; color:var(--text); background:var(--card-bg); font-size:12px;">';
+rows.forEach(row => {
+h += '<tr>';
+for (let c = 0; c < maxC; c++) {
+let v = row[c] !== undefined ? row[c] : '';
+h += '<td style="border:1px solid var(--border); padding:7px;">' + escapeHtml(String(v)) + '</td>';
+}
+h += '</tr>';
+});
+h += '</table>';
+document.getElementById('excelEditorContainer').innerHTML = h;
+saveOfficeDrafts();
+showToast(currentLang === 'ar' ? 'تم استيراد Excel ✅' : 'Excel imported ✅', 'success');
+} catch (err) {
+showToast('Error: ' + err.message, 'error');
+}
+};
+r.readAsArrayBuffer(f);
+e.target.value = '';
+});
+}
+function downloadExcel() {
+if (typeof XLSX === 'undefined') {
+showToast(currentLang === 'ar' ? 'تصدير Excel قيد التحميل، حاول مرة أخرى' : 'Excel export loading, try again', 'error');
+return;
+}
+let t = document.getElementById('excelEditorTable');
+if (!t) { showToast(currentLang === 'ar' ? 'الجدول فاضي!' : 'Table is empty!', 'error'); return; }
+let data = [];
+for (let r = 0; r < t.rows.length; r++) {
+let row = [];
+for (let c = 0; c < t.rows[r].cells.length; c++) {
+row.push(t.rows[r].cells[c].innerText.trim());
+}
+data.push(row);
+}
+let ws = XLSX.utils.aoa_to_sheet(data);
+let wb = XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
+XLSX.writeFile(wb, 'Sheet_' + getLocalIsoDateStr() + '.xlsx');
+showToast(currentLang === 'ar' ? 'تم تنزيل Excel ✅' : 'Excel downloaded ✅', 'success');
+}
+/* Office Quick File Explorer & Search Engine with Persistent Storage */
+const OFFICE_QUICK_DB_KEY = 'PERSISTENT_OFFICE_QUICK_FILE_V1';
+const OFFICE_QUICK_META_KEY = 'officeQuickLastMeta_v1';
+let officeQuickState = {
+fileName: '',
+fileType: '',
+sheets: {},
+sheetNames: [],
+currentSheet: '',
+textContent: ''
+};
+async function savePersistentOfficeFile(payload) {
+if (!window.localforage) return;
+try {
+await localforage.setItem(OFFICE_QUICK_DB_KEY, payload);
+localStorage.setItem(OFFICE_QUICK_META_KEY, JSON.stringify({
+fileName: payload.fileName,
+fileType: payload.fileType,
+currentSheet: payload.currentSheet || ''
+}));
+} catch (e) {}
+}
+async function clearPersistentOfficeFile() {
+localStorage.removeItem(OFFICE_QUICK_META_KEY);
+if (!window.localforage) return;
+try {
+await localforage.removeItem(OFFICE_QUICK_DB_KEY);
+} catch (e) {}
+}
+async function restorePersistentOfficeFile() {
+if (!window.localforage) return;
+try {
+const saved = await localforage.getItem(OFFICE_QUICK_DB_KEY);
+if (!saved || !saved.fileName) return;
+officeQuickState = {
+fileName: saved.fileName,
+fileType: saved.fileType || '',
+sheets: saved.sheets || {},
+sheetNames: Array.isArray(saved.sheetNames) ? saved.sheetNames : [],
+currentSheet: saved.currentSheet || '',
+textContent: saved.textContent || ''
+};
+const label = document.getElementById('officeQuickFileLabel');
+if (label) label.textContent = 📄 ${officeQuickState.fileName};
+const sheetRow = document.getElementById('officeQuickSheetRow');
+const sheetSel = document.getElementById('officeQuickSheetSelect');
+if (officeQuickState.fileType === 'excel' && officeQuickState.sheetNames.length > 0 && sheetRow && sheetSel) {
+sheetSel.innerHTML = officeQuickState.sheetNames.map(n => <option value="${escapeHtml(n)}">${escapeHtml(n)}</option>).join('');
+sheetSel.value = officeQuickState.currentSheet || officeQuickState.sheetNames[0];
+officeQuickState.currentSheet = sheetSel.value;
+sheetRow.style.display = 'block';
+} else if (sheetRow) {
+sheetRow.style.display = 'none';
+}
+renderOfficeQuickSearch();
+} catch (e) {}
+}
+function handleOfficeQuickFileUpload(event) {
+const file = event.target.files?.[0];
+if (!file) return;
+const lowerName = file.name.toLowerCase();
+const label = document.getElementById('officeQuickFileLabel');
+if (label) label.textContent = 📄 ${file.name};
+if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls') || lowerName.endsWith('.csv')) {
+if (typeof XLSX === 'undefined') {
+showToast(currentLang === 'ar' ? 'مكتبة الإكسيل قيد التحميل، حاول مرة أخرى' : 'Excel reader loading, try again', 'error');
+event.target.value = '';
+return;
+}
+const reader = new FileReader();
+reader.onload = async function (ev) {
+try {
+const data = new Uint8Array(ev.target.result);
+const wb = XLSX.read(data, { type: 'array' });
+const sheetsMap = {};
+wb.SheetNames.forEach(sName => {
+const ws = wb.Sheets[sName];
+const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+const maxCols = rows.reduce((m, r) => Math.max(m, r.length), 0);
+const normalized = rows.map(r => {
+const arr = [];
+for (let c = 0; c < maxCols; c++) {
+arr.push(r[c] !== undefined && r[c] !== null ? String(r[c]).trim() : '');
+}
+return arr;
+}).filter(r => r.some(cell => cell !== ''));
+sheetsMap[sName] = normalized;
+});
+officeQuickState = {
+fileName: file.name,
+fileType: 'excel',
+sheets: sheetsMap,
+sheetNames: wb.SheetNames,
+currentSheet: wb.SheetNames[0] || '',
+textContent: ''
+};
+await savePersistentOfficeFile({
+fileName: file.name,
+fileType: 'excel',
+sheets: sheetsMap,
+sheetNames: wb.SheetNames,
+currentSheet: wb.SheetNames[0] || '',
+textContent: ''
+});
+const sheetRow = document.getElementById('officeQuickSheetRow');
+const sheetSel = document.getElementById('officeQuickSheetSelect');
+if (sheetRow && sheetSel && wb.SheetNames.length > 0) {
+sheetSel.innerHTML = wb.SheetNames.map(n => <option value="${escapeHtml(n)}">${escapeHtml(n)}</option>).join('');
+sheetSel.value = wb.SheetNames[0];
+sheetRow.style.display = 'block';
+}
+renderOfficeQuickSearch();
+showToast(currentLang === 'ar' ? تم تحميل ${file.name} وحفظه ✅ : Loaded & saved ${file.name} ✅, 'success');
+} catch (err) {
+showToast('Error: ' + err.message, 'error');
+}
+};
+reader.readAsArrayBuffer(file);
+} else if (lowerName.endsWith('.docx')) {
+if (typeof mammoth === 'undefined') {
+showToast(currentLang === 'ar' ? 'قارئ Word غير متاح حالياً' : 'Word reader unavailable', 'error');
+event.target.value = '';
+return;
+}
+const reader = new FileReader();
+reader.onload = async function (ev) {
+try {
+const res = await mammoth.extractRawText({ arrayBuffer: ev.target.result });
+const txt = res.value || '';
+officeQuickState = {
+fileName: file.name,
+fileType: 'text',
+sheets: {},
+sheetNames: [],
+currentSheet: '',
+textContent: txt
+};
+await savePersistentOfficeFile({
+fileName: file.name,
+fileType: 'text',
+sheets: {},
+sheetNames: [],
+currentSheet: '',
+textContent: txt
+});
+const sheetRow = document.getElementById('officeQuickSheetRow');
+if (sheetRow) sheetRow.style.display = 'none';
+renderOfficeQuickSearch();
+showToast(currentLang === 'ar' ? تم تحميل ${file.name} وحفظه ✅ : Loaded & saved ${file.name} ✅, 'success');
+} catch (err) {
+showToast('Error reading Word file', 'error');
+}
+};
+reader.readAsArrayBuffer(file);
+} else {
+const reader = new FileReader();
+reader.onload = async function (ev) {
+const txt = ev.target.result || '';
+officeQuickState = {
+fileName: file.name,
+fileType: 'text',
+sheets: {},
+sheetNames: [],
+currentSheet: '',
+textContent: txt
+};
+await savePersistentOfficeFile({
+fileName: file.name,
+fileType: 'text',
+sheets: {},
+sheetNames: [],
+currentSheet: '',
+textContent: txt
+});
+const sheetRow = document.getElementById('officeQuickSheetRow');
+if (sheetRow) sheetRow.style.display = 'none';
+renderOfficeQuickSearch();
+showToast(currentLang === 'ar' ? تم تحميل ${file.name} وحفظه ✅ : Loaded & saved ${file.name} ✅, 'success');
+};
+reader.readAsText(file);
+}
+event.target.value = '';
+}
+function changeOfficeQuickSheet() {
+const sel = document.getElementById('officeQuickSheetSelect');
+if (!sel) return;
+officeQuickState.currentSheet = sel.value;
+savePersistentOfficeFile({
+fileName: officeQuickState.fileName,
+fileType: officeQuickState.fileType,
+sheets: officeQuickState.sheets,
+sheetNames: officeQuickState.sheetNames,
+currentSheet: officeQuickState.currentSheet,
+textContent: officeQuickState.textContent
+});
+renderOfficeQuickSearch();
+}
+function onOfficeQuickSearchInput() {
+renderOfficeQuickSearch();
+}
+function resetOfficeQuickSearch() {
+const inp = document.getElementById('officeQuickSearchInput');
+if (inp) inp.value = '';
+renderOfficeQuickSearch();
+}
+async function clearOfficeQuickViewer() {
+await clearPersistentOfficeFile();
+officeQuickState = { fileName: '', fileType: '', sheets: {}, sheetNames: [], currentSheet: '', textContent: '' };
+const label = document.getElementById('officeQuickFileLabel');
+if (label) label.textContent = translations[currentLang]?.qsearch_pick || '📂 اختيار ملف (Excel / Word / TXT)';
+const sheetRow = document.getElementById('officeQuickSheetRow');
+if (sheetRow) sheetRow.style.display = 'none';
+const inp = document.getElementById('officeQuickSearchInput');
+if (inp) inp.value = '';
+const meta = document.getElementById('officeQuickMetaBar');
+if (meta) meta.textContent = translations[currentLang]?.qsearch_meta_init || 'لم يتم تحميل ملف بعد.';
+const box = document.getElementById('officeQuickResultsBox');
+if (box) box.innerHTML = <div style="text-align:center;color:var(--text-muted);padding:14px 8px;font-weight:700;">${translations[currentLang]?.qsearch_box_init || 'ارفع ملف إكسيل أو وورد من الزر بالأعلى لبدء البحث الفوري.'}</div>;
+}
+function highlightMatchText(text, query) {
+const safe = escapeHtml(text);
+if (!query) return safe;
+const escapedQuery = query.replace(/[.*+?^{}()|[\]\\]/g, '\\&');
+const rx = new RegExp((${escapedQuery}), 'gi');
+return safe.replace(rx, '<mark style="background:var(--gold);color:#0f172a;padding:0 2px;border-radius:4px;font-weight:900;">$1</mark>');
+}
+function renderOfficeQuickSearch() {
+const metaEl = document.getElementById('officeQuickMetaBar');
+const boxEl = document.getElementById('officeQuickResultsBox');
+const q = (document.getElementById('officeQuickSearchInput')?.value || '').trim();
+const qLower = q.toLowerCase();
+if (!boxEl || !metaEl) return;
+if (!officeQuickState.fileType) {
+metaEl.textContent = translations[currentLang]?.qsearch_meta_init || 'لم يتم تحميل ملف بعد.';
+return;
+}
+if (officeQuickState.fileType === 'excel') {
+const rows = officeQuickState.sheets[officeQuickState.currentSheet] || [];
+if (!rows.length) {
+metaEl.textContent = ${officeQuickState.fileName} (${officeQuickState.currentSheet}) — 0 صف;
+boxEl.innerHTML = <div style="text-align:center;color:var(--text-muted);padding:12px;">${currentLang === 'ar' ? 'ورقة العمل فارغة.' : 'Sheet is empty.'}</div>;
+return;
+}
+const headers = rows[0] || [];
+const dataRows = rows.slice(1);
+const filtered = qLower
+? dataRows.filter(r => r.some(cell => cell.toLowerCase().includes(qLower)))
+: dataRows;
+metaEl.textContent = currentLang === 'ar'
+? 📄 ${officeQuickState.fileName} | الورقة: ${officeQuickState.currentSheet} | النتائج: ${filtered.length} من ${dataRows.length}
+: 📄 ${officeQuickState.fileName} | Sheet: ${officeQuickState.currentSheet} | Matches: ${filtered.length} of ${dataRows.length};
+if (!filtered.length) {
+boxEl.innerHTML = <div style="text-align:center;color:var(--danger);padding:12px;font-weight:800;">${currentLang === 'ar' ? لا توجد نتائج مطابقة لـ "{escapeHtml(q)}"` : `No matches for "{escapeHtml(q)}"}</div>;
+return;
+}
+const displayRows = filtered.slice(0, 80);
+let html = '<div class="excel-log-wrapper" style="overflow-x:auto;"><table class="data-table"><thead><tr>';
+html += '<th>#</th>';
+headers.forEach(h => {
+html += <th>${highlightMatchText(h || '-', q)}</th>;
+});
+html += '</tr></thead><tbody>';
+displayRows.forEach((r, idx) => {
+html += <tr><td>${idx + 1}</td>;
+for (let c = 0; c < headers.length; c++) {
+html += <td>${highlightMatchText(r[c] || '', q)}</td>;
+}
+html += '</tr>';
+});
+html += '</tbody></table></div>';
+if (filtered.length > 80) {
+html += <div style="text-align:center;color:var(--gold);font-size:10.5px;font-weight:800;margin-top:6px;">${currentLang === 'ar' ? تم عرض أول 80 نتيجة من أصل ${filtered.length} — اكتب كلمة أدق لتضييق البحث.:Showing first 80 of ${filtered.length} matches — refine search query.}</div>;
+}
+boxEl.innerHTML = html;
+} else {
+const lines = (officeQuickState.textContent || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+const filtered = qLower ? lines.filter(l => l.toLowerCase().includes(qLower)) : lines;
+metaEl.textContent = currentLang === 'ar'
+? 📄 ${officeQuickState.fileName} | النتائج: ${filtered.length} من ${lines.length}
+: 📄 ${officeQuickState.fileName} | Matches: ${filtered.length} of ${lines.length};
+if (!filtered.length) {
+boxEl.innerHTML = <div style="text-align:center;color:var(--danger);padding:12px;font-weight:800;">${currentLang === 'ar' ? لا توجد نتائج مطابقة لـ "{escapeHtml(q)}"` : `No matches for "{escapeHtml(q)}"}</div>;
+return;
+}
+boxEl.innerHTML = filtered.slice(0, 100).map((line, i) => <div style="background:var(--card-bg);border:1px solid var(--border);border-radius:10px;padding:7px 9px;margin-bottom:5px;font-weight:700;"> <span style="color:var(--gold);font-weight:900;">${i + 1}- </span>${highlightMatchText(line, q)} </div>).join('');
+}
+}
+function copyOfficeQuickResults() {
+const boxEl = document.getElementById('officeQuickResultsBox');
+const txt = (boxEl?.innerText || '').trim();
+if (!txt || !officeQuickState.fileType) {
+showToast(currentLang === 'ar' ? 'لا توجد نتائج لنسخها' : 'No results to copy', 'error');
+return;
+}
+copyToClipboard(txt).then(ok => showToast(ok ? (currentLang === 'ar' ? 'تم نسخ النتائج ✅' : 'Results copied ✅') : 'Error', ok ? 'success' : 'error'));
+}
+/* Email Templates */
+function loadEmailTemplate() {
+let type = document.getElementById('emailTemplateType').value;
+let lang = document.getElementById('emailLang').value;
+localStorage.setItem('emailTplType', type);
+localStorage.setItem('emailTplLang', lang);
+let ctx = document.getElementById('contextFields');
+let leaveDiv = document.getElementById('leaveTypeField');
+let extraDiv = document.getElementById('extraEmailFields');
+if (ctx) {
+ctx.style.display = 'block';
+if (leaveDiv) leaveDiv.style.display = (type === 'leave_request') ? 'block' : 'none';
+if (extraDiv) extraDiv.style.display = (type === 'leave_request') ? 'none' : 'block';
+}
+refreshEmailTemplate();
+}
+function refreshEmailTemplate() {
+let type = document.getElementById('emailTemplateType').value;
+let lang = document.getElementById('emailLang').value;
+let senderName = (document.getElementById('senderName').value || '').trim() || 'Mohamed Wageh';
+let lType = document.getElementById('leaveTypeSelect') ? document.getElementById('leaveTypeSelect').value : 'Leave';
+let lFrom = document.getElementById('leaveFromDate') ? document.getElementById('leaveFromDate').value : '';
+let lTo = document.getElementById('leaveToDate') ? document.getElementById('leaveToDate').value : '';
+let ex1 = document.getElementById('emailExtra1') ? document.getElementById('emailExtra1').value.trim() : '';
+let ex2 = document.getElementById('emailExtra2') ? document.getElementById('emailExtra2').value.trim() : '';
+let subj = '';
+let body = '';
+if (lang === 'ar') {
+if (type === 'leave_request') {
+let lMap = { 'Leave': 'إجازة', 'Annual': 'سنوية', 'Sick': 'مرضية' };
+let arKind = lMap[lType] || 'إجازة';
+let periodTxt = '';
+if (lFrom && lTo) periodTxt =  من تاريخ ${lFrom} إلى تاريخ ${lTo};
+else if (lFrom) periodTxt =  بتاريخ ${lFrom};
+subj = طلب ${arKind}${periodTxt} - ${senderName};
+body = السادة الإدارة،\n\nأرجو الموافقة على طلب ${arKind}${periodTxt}.\n\nوتفضلوا بقبول فائق الاحترام،\n${senderName};
+} else if (type === 'transfer_request') {
+let locTxt = ex1 ?  من ${ex1} : '';
+let newLocTxt = ex2 ?  إلى ${ex2} : '';
+subj = طلب نقل${locTxt}${newLocTxt} - ${senderName};
+body = السادة الإدارة،\n\nأتقدم لسيادتكم بطلب نقل${locTxt}${newLocTxt} وذلك لظروف العمل.\n\nوتفضلوا بقبول فائق الاحترام،\n${senderName};
+} else if (type === 'cash_advance') {
+let amtTxt = ex1 ?  بقيمة ${ex1} : '';
+subj = طلب سلفة${amtTxt} - ${senderName};
+body = السادة الإدارة،\n\nأرجو التكرم بالموافقة على صرف سلفة${amtTxt}.\n\nوتفضلوا بقبول فائق الاحترام،\n${senderName};
+} else if (type === 'resignation') {
+let effTxt = ex1 ?  اعتباراً من ${ex1} : '';
+subj = تقديم استقالة${effTxt} - ${senderName};
+body = السادة الإدارة،\n\nأتقدم لسيادتكم باستقالتي من العمل${effTxt}، وأشكركم على الفترة التي قضيتها معكم.\n\nوتفضلوا بقبول فائق الاحترام،\n${senderName};
+} else if (type === 'follow_up') {
+let refTxt = ex1 ?  بخصوص ${ex1} : '';
+subj = متابعة طلب${refTxt} - ${senderName};
+body = السادة الإدارة،\n\nأرجو الإفادة بآخر مستجدات الطلب${refTxt}.\n\nوتفضلوا بقبول فائق الاحترام،\n${senderName};
+} else {
+let repTxt = ex1 ?  (${ex1}) : '';
+subj = تقرير عمل${repTxt} - ${senderName};
+body = السادة الإدارة،\n\nمرفق لسيادتكم تقرير العمل${repTxt}${ex2 ? \nملاحظات: ${ex2} : ''}.\n\nوتفضلوا بقبول فائق الاحترام،\n${senderName};
+}
+} else {
+if (type === 'leave_request') {
+let periodTxt = '';
+if (lFrom && lTo) periodTxt =  from ${lFrom} to ${lTo};
+else if (lFrom) periodTxt =  on ${lFrom};
+subj = ${lType} Request${periodTxt} - ${senderName};
+body = Dear Team,\n\nKindly approve my ${lType.toLowerCase()} request${periodTxt}.\n\nBest regards,\n${senderName};
+} else if (type === 'transfer_request') {
+let locTxt = ex1 ?  from ${ex1} : '';
+let newLocTxt = ex2 ?  to ${ex2} : '';
+subj = Transfer Request${locTxt}${newLocTxt} - ${senderName};
+body = Dear Team,\n\nKindly consider my transfer request${locTxt}${newLocTxt}.\n\nBest regards,\n${senderName};
+} else if (type === 'cash_advance') {
+let amtTxt = ex1 ?  (${ex1}) : '';
+subj = Cash Advance Request${amtTxt} - ${senderName};
+body = Dear Team,\n\nKindly approve a cash advance request${amtTxt}.\n\nBest regards,\n${senderName};
+} else if (type === 'resignation') {
+let effTxt = ex1 ?  effective ${ex1} : '';
+subj = Resignation${effTxt} - ${senderName};
+body = Dear Team,\n\nPlease accept this email as formal notice of my resignation${effTxt}. Thank you for the support and opportunities.\n\nBest regards,\n${senderName};
+} else if (type === 'follow_up') {
+let refTxt = ex1 ?  regarding ${ex1} : '';
+subj = Follow-up${refTxt} - ${senderName};
+body = Dear Team,\n\nKindly share an update${refTxt}.\n\nBest regards,\n${senderName};
+} else {
+let repTxt = ex1 ?  (${ex1}) : '';
+subj = Work Report${repTxt} - ${senderName};
+body = Dear Team,\n\nPlease find the work report${repTxt}${ex2 ? \nNotes: ${ex2} : ''}.\n\nBest regards,\n${senderName};
+}
+}
+document.getElementById('emailSubject').value = subj;
+document.getElementById('emailBody').value = body;
+}
+function sendPreparedEmail() {
+let to = (document.getElementById('emailTo').value || '').trim();
+let subj = document.getElementById('emailSubject').value;
+let body = document.getElementById('emailBody').value;
+if (!subj && !body) {
+showToast(currentLang === 'ar' ? 'اكتب الموضوع أو المحتوى أولاً' : 'Enter subject or body first', 'error');
+return;
+}
+let mailto = 'mailto:' + encodeURIComponent(to) + '?subject=' + encodeURIComponent(subj) + '&body=' + encodeURIComponent(body);
+let a = document.createElement('a');
+a.href = mailto;
+a.click();
+showToast(currentLang === 'ar' ? 'تم فتح تطبيق الإيميل' : 'Email client opened', 'info');
+}
+/* Tasks & Notes */
+let tasksList = [];
+function loadTasks() {
+try { tasksList = JSON.parse(localStorage.getItem('tasks_v1')) || []; } catch (e) { tasksList = []; }
+if (!Array.isArray(tasksList)) tasksList = [];
+}
+function addTaskItem() {
+const titleEl = document.getElementById('taskTitleInput');
+const catEl = document.getElementById('taskCategoryInput');
+const dueEl = document.getElementById('taskDueInput');
+const title = (titleEl?.value || '').trim();
+if (!title) {
+showToast(currentLang === 'ar' ? 'اكتب المهمة أو الملاحظة أولاً' : 'Enter a task or note first', 'error');
+return;
+}
+loadTasks();
+tasksList.unshift({
+id: Date.now(),
+title,
+category: catEl?.value || 'مهمة',
+dueDate: dueEl?.value || '',
+done: false
+});
+localStorage.setItem('tasks_v1', JSON.stringify(tasksList));
+titleEl.value = '';
+if (dueEl) dueEl.value = '';
+renderTasks();
+showToast(currentLang === 'ar' ? 'تمت الإضافة ✅' : 'Added ✅', 'success');
+}
+function toggleTaskDone(id) {
+loadTasks();
+const item = tasksList.find(t => t.id === id);
+if (item) {
+item.done = !item.done;
+localStorage.setItem('tasks_v1', JSON.stringify(tasksList));
+renderTasks();
+}
+}
+function deleteTaskItem(id) {
+loadTasks();
+tasksList = tasksList.filter(t => t.id !== id);
+localStorage.setItem('tasks_v1', JSON.stringify(tasksList));
+renderTasks();
+}
+function renderTasks() {
+loadTasks();
+const listEl = document.getElementById('tasksList');
+if (!listEl) return;
+if (!tasksList.length) {
+listEl.innerHTML = <p style="text-align:center;color:var(--text-muted);font-size:12px;font-weight:700;">${currentLang === 'ar' ? 'لا توجد مهام أو ملاحظات حالياً.' : 'No tasks or notes yet.'}</p>;
+return;
+}
+listEl.innerHTML = tasksList.map(t => <div class="task-card ${t.done ? 'done' : ''}"> <div style="display:flex;align-items:flex-start;gap:8px;flex:1;min-width:0;"> <input type="checkbox" ${t.done ? 'checked' : ''} onchange="toggleTaskDone(${t.id})" style="width:18px;height:18px;margin:2px 0 0;cursor:pointer;flex-shrink:0;"> <div style="min-width:0;flex:1;"> <div class="task-title" style="font-size:12.5px;font-weight:800;word-break:break-word;">${escapeHtml(t.title)}</div> <div style="font-size:10px;color:var(--text-muted);font-weight:700;margin-top:3px;"> ${escapeHtml(t.category || 'مهمة')} ${t.dueDate ?• 📅 ${escapeHtml(t.dueDate)}: ''} </div> </div> </div> <button onclick="deleteTaskItem(${t.id})" style="background:none;border:none;color:var(--danger);font-size:15px;cursor:pointer;padding:2px 4px;">🗑️</button> </div>).join('');
+}
+/* Team & Sales Reports */
+let teamMembers = [];
+function loadTeam() {
+try { teamMembers = JSON.parse(localStorage.getItem('teamSchedule_v1')) || []; } catch (e) { teamMembers = []; }
+if (!Array.isArray(teamMembers)) teamMembers = [];
+}
+function getDayLabel(dayKey) {
+const map = {
+Saturday: currentLang === 'ar' ? 'السبت' : 'Saturday',
+Sunday: currentLang === 'ar' ? 'الأحد' : 'Sunday',
+Monday: currentLang === 'ar' ? 'الإثنين' : 'Monday',
+Tuesday: currentLang === 'ar' ? 'الثلاثاء' : 'Tuesday',
+Wednesday: currentLang === 'ar' ? 'الأربعاء' : 'Wednesday',
+Thursday: currentLang === 'ar' ? 'الخميس' : 'Thursday',
+Friday: currentLang === 'ar' ? 'الجمعة' : 'Friday',
+None: currentLang === 'ar' ? 'لا يوجد' : 'None'
+};
+return map[dayKey] || dayKey;
+}
+function addTeamMember() {
+let name = document.getElementById('teamName').value.trim();
+let offDay = document.getElementById('teamOffDay').value;
+if (!name) { showToast(currentLang === 'ar' ? 'اكتب اسم المندوب!' : 'Enter member name!', 'error'); return; }
+teamMembers.push({ id: Date.now(), name, offDay });
+localStorage.setItem('teamSchedule_v1', JSON.stringify(teamMembers));
+document.getElementById('teamName').value = '';
+renderTeam();
+showToast(currentLang === 'ar' ? 'تم الإضافة للفريق ✅' : 'Added to team ✅', 'success');
+}
+function deleteTeamMember(id) {
+if (confirm(currentLang === 'ar' ? 'حذف العضو؟' : 'Remove member?')) {
+teamMembers = teamMembers.filter(m => m.id !== id);
+localStorage.setItem('teamSchedule_v1', JSON.stringify(teamMembers));
+renderTeam();
+}
+}
+function renderTeam() {
+loadTeam();
+let tbody = document.getElementById('teamTableBody');
+let sumEl = document.getElementById('offDaysSummary');
+if (!tbody) return;
+if (teamMembers.length === 0) {
+tbody.innerHTML = <tr><td colspan="3" style="text-align:center;color:var(--text-muted);font-weight:700;">${currentLang === 'ar' ? 'لا يوجد أعضاء' : 'No team members'}</td></tr>;
+document.getElementById('totalTeamCount').innerText = '0';
+if (sumEl) sumEl.innerHTML = '';
+return;
+}
+const dayCounts = {};
+teamMembers.forEach(m => {
+const d = m.offDay || 'None';
+dayCounts[d] = (dayCounts[d] || 0) + 1;
+});
+if (sumEl) {
+sumEl.innerHTML = Object.keys(dayCounts).map(d => <span class="off-chip">${getDayLabel(d)}: ${dayCounts[d]}</span>).join('');
+}
+let html = '';
+teamMembers.forEach(function (m) {
+html += '<tr><td style="text-align:right;padding-right:10px;font-weight:800">' + escapeHtml(m.name) + '</td><td>' + escapeHtml(getDayLabel(m.offDay)) + '</td><td class="no-print"><button class="delete-row-btn" onclick="deleteTeamMember(' + m.id + ')">✖</button></td></tr>';
+});
+tbody.innerHTML = html;
+document.getElementById('totalTeamCount').innerText = teamMembers.length;
+}
+function shareScheduleAsImage() {
+let el = document.getElementById('scheduleTableContainer');
+if (!el || typeof html2canvas === 'undefined') { openWhatsApp('', 'Weekly Off Schedule'); return; }
+showToast(currentLang === 'ar' ? 'جاري تجهيز الجدول...' : 'Preparing schedule...', 'info');
+captureElement(el).then(canvas => {
+canvas.toBlob(blob => {
+let file = new File([blob], 'Weekly_Schedule.png', { type: 'image/png' });
+shareFiles([file], 'Weekly Off Schedule', 'Weekly Off Schedule');
+}, 'image/png');
+}).catch(() => openWhatsApp('', 'Weekly Off Schedule'));
+}
+let dailyReports = [];
+function loadReports() {
+try { dailyReports = JSON.parse(localStorage.getItem('dailySalesReports_v1')) || []; } catch (e) { dailyReports = []; }
+if (!Array.isArray(dailyReports)) dailyReports = [];
+}
+function addReport() {
+let name = document.getElementById('reportName').value.trim();
+let clients = parseInt(document.getElementById('reportClients').value) || 0;
+let limit = parseInt(document.getElementById('reportLimit').value) || 0;
+if (!name || (!clients && !limit)) {
+showToast(currentLang === 'ar' ? 'اكتب الاسم والعملاء أو الليميت!' : 'Enter name and clients or limit!', 'error');
+return;
+}
+dailyReports.push({ id: Date.now(), name, clients, limit });
+localStorage.setItem('dailySalesReports_v1', JSON.stringify(dailyReports));
+['reportName', 'reportClients', 'reportLimit'].forEach(id => document.getElementById(id).value = '');
+renderReports();
+showToast(currentLang === 'ar' ? 'تم الإضافة للتقرير ✅' : 'Added to report ✅', 'success');
+}
+function deleteReport(id) {
+if (confirm(currentLang === 'ar' ? 'حذف السطر؟' : 'Delete row?')) {
+dailyReports = dailyReports.filter(r => r.id !== id);
+localStorage.setItem('dailySalesReports_v1', JSON.stringify(dailyReports));
+renderReports();
+}
+}
+function renderReports() {
+loadReports();
+let tbody = document.getElementById('dailyReportBody');
+if (!tbody) return;
+if (dailyReports.length === 0) {
+tbody.innerHTML = <tr><td colspan="4" style="text-align:center;color:var(--text-muted);font-weight:700;">${currentLang === 'ar' ? 'لا يوجد تقارير' : 'No reports'}</td></tr>;
+document.getElementById('totalClientsCount').innerText = '0';
+document.getElementById('totalLimitAmount').innerText = '0';
+return;
+}
+let html = '';
+let tClients = 0;
+let tLimit = 0;
+dailyReports.forEach(function (r) {
+tClients += (r.clients || 0);
+tLimit += (r.limit || 0);
+html += '<tr><td style="text-align:right;padding-right:10px;font-weight:800">' + escapeHtml(r.name) + '</td><td>' + r.clients + '</td><td>' + r.limit + 'K</td><td class="no-print"><button class="delete-row-btn" onclick="deleteReport(' + r.id + ')">✖</button></td></tr>';
+});
+tbody.innerHTML = html;
+document.getElementById('totalClientsCount').innerText = tClients;
+document.getElementById('totalLimitAmount').innerText = tLimit + 'K';
+}
+function shareSalesReportExcel() {
+loadReports();
+if (!dailyReports.length) { showToast(currentLang === 'ar' ? 'لا يوجد تقارير' : 'No reports', 'error'); return; }
+if (typeof XLSX === 'undefined') { copySalesReportText(); return; }
+let data = [['Sales Name', 'Clients', 'Limit (K)']];
+let tC = 0;
+let tL = 0;
+dailyReports.forEach(r => {
+data.push([r.name, r.clients, r.limit]);
+tC += (r.clients || 0);
+tL += (r.limit || 0);
+});
+data.push(['Total', tC, tL]);
+let ws = XLSX.utils.aoa_to_sheet(data);
+let wb = XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(wb, ws, 'Daily Sales');
+XLSX.writeFile(wb, 'Daily_Sales_Report_' + getLocalIsoDateStr() + '.xlsx');
+showToast(currentLang === 'ar' ? 'تم تصدير الإكسيل ✅' : 'Excel exported ✅', 'success');
+}
+function copySalesReportText() {
+loadReports();
+if (!dailyReports.length) { showToast(currentLang === 'ar' ? 'لا يوجد تقارير' : 'No reports', 'error'); return; }
+let tC = dailyReports.reduce((s, r) => s + (r.clients || 0), 0);
+let tL = dailyReports.reduce((s, r) => s + (r.limit || 0), 0);
+const lines = [
+*📊 Daily Sales Report (${getLocalIsoDateStr()})*,
+...dailyReports.map((r, i) => ${i + 1}- ${r.name}: ${r.clients} Clients | ${r.limit}K),
+Total: ${tC} Clients | ${tL}K
+];
+copyToClipboard(lines.join('\n')).then(ok => showToast(ok ? (currentLang === 'ar' ? 'تم نسخ التقرير ✅' : 'Report copied ✅') : 'Error', ok ? 'success' : 'error'));
+}
+/* Commission Calculator */
+function formatNumberInput(input) {
+let raw = input.value.replace(/[^0-9]/g, '');
+if (raw === '') { input.value = ''; return; }
+input.value = parseInt(raw).toLocaleString();
+}
+function getRawNumber(id) {
+let el = document.getElementById(id);
+if (!el) return 0;
+let val = el.value.replace(/[^0-9]/g, '');
+return val === '' ? 0 : parseFloat(val);
+}
+function setQuickLimitAmount(val) {
+const el = document.getElementById('calcLimit');
+if (!el) return;
+el.value = val ? parseInt(val, 10).toLocaleString() : '0';
+onCalcInputChange();
+}
+function onCalcInputChange() {
+calcNewCommission();
+calcScenarioCompare();
+}
+function resetCalcInputs() {
+const tEl = document.getElementById('calcTargetManual');
+const aEl = document.getElementById('calcAchievedManual');
+const lEl = document.getElementById('calcLimit');
+if (tEl) tEl.value = '';
+if (aEl) aEl.value = '';
+if (lEl) lEl.value = '';
+localStorage.removeItem('calcManualTarget_v1');
+localStorage.removeItem('calcManualAchieved_v1');
+localStorage.removeItem('calcManualLimit_v1');
+onCalcInputChange();
+}
+function calcCommissionValue(achieved, target, limit) {
+const pct = target > 0 ? (achieved / target) * 100 : 0;
+let rate = 0;
+if (pct >= 120) rate = 60;
+else if (pct >= 100) rate = 40;
+else if (pct >= 80) rate = 35;
+const contractsTotal = achieved * rate;
+const bonus = Math.floor(limit / 1000000) * 1600;
+const subtotal = contractsTotal + bonus;
+const tax = subtotal * 0.11;
+const total = subtotal - tax;
+return { pct, rate, contractsTotal, bonus, subtotal, tax, total };
+}
+function calcNewCommission() {
+let targetEl = document.getElementById('calcTargetManual');
+let achEl = document.getElementById('calcAchievedManual');
+let target = targetEl ? (parseFloat(targetEl.value) || 0) : (parseFloat(localStorage.getItem('monthlyTarget')) || 0);
+let achieved = achEl ? (parseFloat(achEl.value) || 0) : getAutoAchieved();
+let limit = getRawNumber('calcLimit');
+localStorage.setItem('calcManualTarget_v1', targetEl ? targetEl.value : '');
+localStorage.setItem('calcManualAchieved_v1', achEl ? achEl.value : '');
+localStorage.setItem('calcManualLimit_v1', limit);
+const res = calcCommissionValue(achieved, target, limit);
+const curr = translations[currentLang]?.curr_egp || 'ج.م';
+document.getElementById('calcPercent').innerText = res.pct.toFixed(1) + '%';
+document.getElementById('calcRate').innerText = res.rate + ' ' + curr;
+document.getElementById('calcContractsTotal').innerText = res.contractsTotal.toLocaleString() + ' ' + curr;
+document.getElementById('calcBonus').innerText = res.bonus.toLocaleString() + ' ' + curr;
+document.getElementById('calcTaxAmount').innerText = '-' + res.tax.toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' ' + curr;
+document.getElementById('calcSubtotal').innerText = res.subtotal.toLocaleString() + ' ' + curr;
+document.getElementById('calcTotal').innerText = res.total.toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' ' + curr;
+const noteEl = document.getElementById('calcBreakdownNote');
+if (noteEl) {
+noteEl.textContent = currentLang === 'ar'
+? الخطوات: (${achieved} × ${res.rate}) + بونص ${res.bonus.toLocaleString()} = ${res.subtotal.toLocaleString()} قبل الضريبة ← الصافي ${res.total.toLocaleString(undefined, { maximumFractionDigits: 1 })}
+: Steps: (${achieved} × ${res.rate}) + Bonus ${res.bonus.toLocaleString()} = ${res.subtotal.toLocaleString()} gross ← Net ${res.total.toLocaleString(undefined, { maximumFractionDigits: 1 })};
+}
+}
+function calcScenarioCompare() {
+const outEl = document.getElementById('cmpScenarioOut');
+if (!outEl) return;
+const targetEl = document.getElementById('calcTargetManual');
+const target = targetEl ? (parseFloat(targetEl.value) || 0) : (parseFloat(localStorage.getItem('monthlyTarget')) || 0);
+const limit = getRawNumber('calcLimit');
+const aVal = parseFloat(document.getElementById('cmpScenarioA')?.value) || 0;
+const bVal = parseFloat(document.getElementById('cmpScenarioB')?.value) || 0;
+const resA = calcCommissionValue(aVal, target, limit);
+const resB = calcCommissionValue(bVal, target, limit);
+const diff = resB.total - resA.total;
+const curr = translations[currentLang]?.curr_egp || 'ج.م';
+outEl.textContent = currentLang === 'ar'
+? أ: ${resA.total.toLocaleString(undefined, { maximumFractionDigits: 0 })} | ب: ${resB.total.toLocaleString(undefined, { maximumFractionDigits: 0 })} • الفرق (ب - أ): ${diff >= 0 ? '+' : ''}${diff.toLocaleString(undefined, { maximumFractionDigits: 0 })} ${curr}
+: A: ${resA.total.toLocaleString(undefined, { maximumFractionDigits: 0 })} | B: ${resB.total.toLocaleString(undefined, { maximumFractionDigits: 0 })} • Diff (B - A): ${diff >= 0 ? '+' : ''}${diff.toLocaleString(undefined, { maximumFractionDigits: 0 })} ${curr};
+}
+function syncCalcWithData() {
+let realTarget = parseFloat(localStorage.getItem('monthlyTarget')) || 0;
+let realAchieved = getAutoAchieved();
+let realLimit = getAutoLimit() * 1000;
+document.getElementById('calcTargetManual').value = realTarget || '';
+document.getElementById('calcAchievedManual').value = realAchieved || '';
+if (realLimit > 0) {
+document.getElementById('calcLimit').value = realLimit.toLocaleString();
+}
+onCalcInputChange();
+showToast(currentLang === 'ar' ? 'تم سحب الأرقام الحقيقية ✅' : 'Synced real data ✅', 'success');
+}
+function calcManualTargetOnly() {
+const tEl = document.getElementById('manualTargetVal');
+const dEl = document.getElementById('manualDoneVal');
+const pEl = document.getElementById('manualTargetPct');
+if (!tEl || !dEl || !pEl) return;
+const target = parseFloat(tEl.value) || 0;
+const done = parseFloat(dEl.value) || 0;
+localStorage.setItem('manualTargetVal_v1', tEl.value);
+localStorage.setItem('manualDoneVal_v1', dEl.value);
+const pct = target > 0 ? (done / target) * 100 : 0;
+pEl.textContent = pct.toFixed(1) + '%';
+}
+function setQuickManualTarget(val) {
+const tEl = document.getElementById('manualTargetVal');
+if (!tEl) return;
+tEl.value = val;
+calcManualTargetOnly();
+}
+function pullRealAchievedToManual() {
+const dEl = document.getElementById('manualDoneVal');
+if (!dEl) return;
+dEl.value = getAutoAchieved();
+calcManualTargetOnly();
+}
+/* Dashboard & Analytics */
+let chartTarget = null, chartStatusPie = null, chartWeek = null;
+function saveDashTarget(val) {
+let t = parseFloat(val) || 0;
+localStorage.setItem('monthlyTarget', t);
+renderDashboard();
+updateCommissionTierBar();
+}
+function getMonthHistory() {
+let log = [];
+try { log = JSON.parse(localStorage.getItem('dailyLog_v1')) || []; } catch (e) { log = []; }
+if (!Array.isArray(log)) log = [];
+let today = getLocalIsoDateStr();
+let monthPrefix = today.substring(0, 7);
+let mCount = getAutoAchieved();
+let mLimit = getAutoLimit();
+let mapByDate = new Map();
+log.filter(e => e.date && e.date.startsWith(monthPrefix)).forEach(e => {
+const custs = Array.isArray(e.customers) ? e.customers : [];
+const cnt = custs.length || (parseInt(e.dCount) || 0);
+const lim = custs.length ? custs.reduce((s, c) => s + (parseInt(c.limit) || 0), 0) : (parseInt(e.dLimit) || 0);
+mapByDate.set(e.date, { date: e.date, dCount: cnt, dLimit: lim });
+});
+const activeRepDate = document.getElementById('reportDate')?.value || today;
+if (activeRepDate.startsWith(monthPrefix)) {
+mapByDate.set(activeRepDate, {
+date: activeRepDate,
+dCount: dailyCustomers.length,
+dLimit: dailyCustomers.reduce((s, c) => s + (parseInt(c.limit) || 0), 0)
+});
+}
+let sorted = Array.from(mapByDate.values()).sort((a, b) => a.date.localeCompare(b.date));
+let daysWithProgress = sorted.filter(e => (e.dCount || 0) > 0).length;
+return {
+mCount,
+mLimit,
+daysWithProgress,
+last7: sorted.slice(-7)
+};
+}
+function updateLivePaceStrip(mCount, target) {
+const strip = document.getElementById('livePaceStrip');
+const lbl = document.getElementById('paceLabel');
+const delta = document.getElementById('paceDelta');
+if (!strip || !lbl || !delta) return;
+const eg = getEgyptDateParts(new Date());
+const dayOfMonth = Math.max(1, eg.day);
+const pace = mCount / dayOfMonth;
+const paceText = ${pace.toFixed(1)} ${translations[currentLang]?.day_unit || '/ يوم'};
+if (target > 0) {
+const expectedByToday = (target / 30) * dayOfMonth;
+const diff = mCount - expectedByToday;
+strip.style.display = 'flex';
+lbl.textContent = currentLang === 'ar' ? ⚡ معدل المبيعات: ${paceText} : ⚡ Sales Pace: ${paceText};
+if (diff >= 0) {
+strip.style.borderColor = 'rgba(16, 185, 129, 0.45)';
+strip.style.background = 'rgba(16, 185, 129, 0.10)';
+delta.style.color = 'var(--success)';
+delta.textContent = currentLang === 'ar'
+? متقدم بـ +${Math.round(diff)} عن المسار
+: +${Math.round(diff)} ahead of pace;
+} else {
+strip.style.borderColor = 'rgba(248, 113, 113, 0.45)';
+strip.style.background = 'rgba(248, 113, 113, 0.10)';
+delta.style.color = 'var(--danger)';
+delta.textContent = currentLang === 'ar'
+? متأخر بـ ${Math.round(diff)} عن المسار
+: ${Math.round(diff)} behind pace;
+}
+} else if (mCount > 0) {
+strip.style.display = 'flex';
+strip.style.borderColor = 'var(--border)';
+strip.style.background = 'var(--surface-soft)';
+lbl.textContent = currentLang === 'ar' ? ⚡ معدل المبيعات: ${paceText} : ⚡ Sales Pace: ${paceText};
+delta.style.color = 'var(--text-muted)';
+delta.textContent = currentLang === 'ar' ? 'حدد التارجت لقياس الفارق' : 'Set target to compare';
+} else {
+strip.style.display = 'none';
+}
+}
+function renderDashboard() {
+let target = parseFloat(localStorage.getItem('monthlyTarget')) || 0;
+let dInput = document.getElementById('dashTargetInput');
+if (dInput && document.activeElement !== dInput) {
+dInput.value = target > 0 ? target : '';
+}
+let mData = getMonthHistory();
+let mCount = mData.mCount;
+let mLimit = mData.mLimit;
+let today = getLocalIsoDateStr();
+let followups = crmCustomers.filter(c => c.followupDate && c.followupDate <= today && c.status === 'waiting').length;
+let totalCrm = crmCustomers.length;
+document.getElementById('dashMonthContracts').innerText = mCount;
+document.getElementById('dashMonthLimits').innerText = mLimit + 'K';
+document.getElementById('dashFollowups').innerText = followups;
+document.getElementById('dashTotalCrm').innerText = totalCrm;
+updateLivePaceStrip(mCount, target);
+let pct = target > 0 ? Math.min(100, Math.round((mCount / target) * 100)) : 0;
+let remain = Math.max(0, target - mCount);
+let centerEl = document.getElementById('chartCenterText');
+if (centerEl) {
+centerEl.innerHTML = <div style="font-size:28px;font-weight:900;color:var(--primary);line-height:1">${pct}%</div><div style="font-size:10.5px;color:var(--text-muted);margin-top:4px;font-weight:800">${currentLang === 'ar' ? 'باقي' : 'Left'}: <span style="color:var(--gold);font-weight:900">${remain}</span></div>;
+}
+const light = isLightMode();
+const ringBg = light ? '#e2e8f0' : '#1e293b';
+const tickColor = light ? '#475569' : '#94a3b8';
+const gridColor = light ? 'rgba(15, 23, 42, 0.08)' : 'rgba(148, 163, 184, 0.12)';
+const primaryCol = light ? '#0d9488' : '#10b981';
+if (typeof Chart !== 'undefined') {
+const ctx1 = document.getElementById('chartTarget');
+if (ctx1) {
+if (chartTarget) chartTarget.destroy();
+chartTarget = new Chart(ctx1, {
+type: 'doughnut',
+data: {
+labels: [currentLang === 'ar' ? 'تم' : 'Done', currentLang === 'ar' ? 'باقي' : 'Left'],
+datasets: [{
+data: target > 0 ? [mCount, remain] : [0, 1],
+backgroundColor: [primaryCol, ringBg],
+borderWidth: 0
+}]
+},
+options: {
+responsive: true,
+maintainAspectRatio: false,
+cutout: '78%',
+plugins: { legend: { display: false }, tooltip: { enabled: false } }
+}
+});
+}
+let sWait = crmCustomers.filter(c => c.status === 'waiting').length;
+let sAct = crmCustomers.filter(c => c.status === 'activated').length;
+let sRej = crmCustomers.filter(c => c.status === 'rejected').length;
+let sNoAns = crmCustomers.filter(c => c.status === 'no-answer').length;
+let sNotInt = crmCustomers.filter(c => c.status === 'not-interested').length;
+const ctx2 = document.getElementById('chartStatusPie');
+if (ctx2) {
+if (chartStatusPie) chartStatusPie.destroy();
+chartStatusPie = new Chart(ctx2, {
+type: 'bar',
+data: {
+labels: [
+currentLang === 'ar' ? 'انتظار' : 'Waiting',
+currentLang === 'ar' ? 'تفعيل' : 'Active',
+currentLang === 'ar' ? 'مرفوض' : 'Rejected',
+currentLang === 'ar' ? 'مردش' : 'No Ans',
+currentLang === 'ar' ? 'مش عاوز' : 'Not Int'
+],
+datasets: [{
+data: [sWait, sAct, sRej, sNoAns, sNotInt],
+backgroundColor: ['#f59e0b', '#10b981', '#f43f5e', '#f97316', '#64748b'],
+borderRadius: 6,
+barPercentage: 0.65
+}]
+},
+options: {
+responsive: true,
+plugins: { legend: { display: false } },
+scales: {
+y: { beginAtZero: true, ticks: { stepSize: 1, color: tickColor }, grid: { color: gridColor } },
+x: { ticks: { color: tickColor, font: { size: 10 } }, grid: { display: false } }
+}
+}
+});
+}
+updateCustomerStatusBreakdown();
+let last7 = mData.last7;
+const ctx3 = document.getElementById('chartWeek');
+if (ctx3) {
+if (chartWeek) chartWeek.destroy();
+chartWeek = new Chart(ctx3, {
+type: 'line',
+data: {
+labels: last7.length ? last7.map(d => d.date.slice(5)) : [today.slice(5)],
+datasets: [{
+label: currentLang === 'ar' ? 'عملاء اليوم' : 'Daily Clients',
+data: last7.length ? last7.map(d => d.dCount || 0) : [0],
+borderColor: primaryCol,
+backgroundColor: 'rgba(16, 185, 129, 0.14)',
+fill: true,
+tension: 0.35
+}]
+},
+options: {
+responsive: true,
+plugins: { legend: { display: false } },
+scales: {
+y: { beginAtZero: true, ticks: { stepSize: 1, color: tickColor }, grid: { color: gridColor } },
+x: { ticks: { color: tickColor, font: { size: 10 } }, grid: { display: false } }
+}
+}
+});
+}
+}
+const eg = getEgyptDateParts(new Date());
+let dayOfMonth = Math.max(1, eg.day);
+let daysInMonth = new Date(eg.year, eg.month, 0).getDate();
+let remainingDays = Math.max(1, daysInMonth - dayOfMonth + 1);
+let rate = mCount / dayOfMonth;
+let projEnd = Math.round(rate * daysInMonth);
+let neededPerDay = target > 0 ? Math.max(0, (target - mCount) / remainingDays) : 0;
+document.getElementById('projRate').innerText = rate.toFixed(1) + (translations[currentLang]?.day_unit || '/ يوم');
+document.getElementById('projDailyNeeded').innerText = neededPerDay.toFixed(1) + (translations[currentLang]?.day_unit || '/ يوم');
+document.getElementById('projEnd').innerText = projEnd + (currentLang === 'ar' ? ' عميل' : ' clients');
+document.getElementById('projCompare').innerText = '—';
+let streak = mData.daysWithProgress;
+document.getElementById('streakNum').innerText = streak;
+const badges = [
+{ id: 'b1', icon: '🌱', name: currentLang === 'ar' ? 'بداية' : 'Start', cond: mCount >= 1 },
+{ id: 'b2', icon: '🥉', name: currentLang === 'ar' ? '10 عقود' : '10 Deals', cond: mCount >= 10 },
+{ id: 'b3', icon: '🥈', name: currentLang === 'ar' ? '25 عقد' : '25 Deals', cond: mCount >= 25 },
+{ id: 'b4', icon: '🥇', name: currentLang === 'ar' ? '50 عقد' : '50 Deals', cond: mCount >= 50 },
+{ id: 'b5', icon: '💎', name: currentLang === 'ar' ? '100 عقد' : '100 Deals', cond: mCount >= 100 },
+{ id: 'b6', icon: '🎯', name: currentLang === 'ar' ? 'تارجت' : 'Target', cond: target > 0 && mCount >= target }
+];
+document.getElementById('badgesRow').innerHTML = badges.map(b => <div class="badge-item ${b.cond ? 'unlocked' : ''}"><span class="icon">${b.icon}</span>${escapeHtml(b.name)}</div>).join('');
+updateCommissionTierBar();
+}
+let dailyCustomers = [];
+function loadAppData() {
+let today = getLocalIsoDateStr();
+let monthStart = getMonthStartIsoDateStr();
+if (!document.getElementById('reportDate').value) document.getElementById('reportDate').value = today;
+if (!document.getElementById('contractDate').value) document.getElementById('contractDate').value = today;
+if (!document.getElementById('emailDate').value) document.getElementById('emailDate').value = today;
+if (!document.getElementById('lookupDayDate').value) document.getElementById('lookupDayDate').value = today;
+if (!document.getElementById('contractLookupDate').value) document.getElementById('contractLookupDate').value = today;
+if (!document.getElementById('rangeFromDate').value) document.getElementById('rangeFromDate').value = monthStart;
+if (!document.getElementById('rangeToDate').value) document.getElementById('rangeToDate').value = today;
+document.getElementById('startCount').value = localStorage.getItem('baseCount') || '';
+document.getElementById('startLimit').value = localStorage.getItem('baseLimit') || '';
+document.getElementById('appCount').value = localStorage.getItem('appCount') || '';
+document.getElementById('appLimit').value = localStorage.getItem('appLimit') || '';
+document.getElementById('rejCount').value = localStorage.getItem('rejCount') || '';
+if (document.getElementById('visitedCount')) document.getElementById('visitedCount').value = localStorage.getItem('visitedCount') || '';
+try { dailyCustomers = JSON.parse(localStorage.getItem('dailyCustomers')) || []; } catch (e) { dailyCustomers = []; }
+if (!Array.isArray(dailyCustomers)) dailyCustomers = [];
+const savedCalcT = localStorage.getItem('calcManualTarget_v1');
+const savedCalcA = localStorage.getItem('calcManualAchieved_v1');
+const savedCalcL = localStorage.getItem('calcManualLimit_v1');
+if (savedCalcT && document.getElementById('calcTargetManual')) document.getElementById('calcTargetManual').value = savedCalcT;
+if (savedCalcA && document.getElementById('calcAchievedManual')) document.getElementById('calcAchievedManual').value = savedCalcA;
+if (savedCalcL && parseFloat(savedCalcL) > 0 && document.getElementById('calcLimit')) {
+document.getElementById('calcLimit').value = parseInt(savedCalcL, 10).toLocaleString();
+}
+const savedManT = localStorage.getItem('manualTargetVal_v1');
+const savedManD = localStorage.getItem('manualDoneVal_v1');
+if (savedManT && document.getElementById('manualTargetVal')) document.getElementById('manualTargetVal').value = savedManT;
+if (savedManD && document.getElementById('manualDoneVal')) document.getElementById('manualDoneVal').value = savedManD;
+const savedEmailTo = localStorage.getItem('fixedEmailTo');
+if (savedEmailTo && document.getElementById('emailTo')) {
+document.getElementById('emailTo').value = savedEmailTo;
+}
+loadOfficeDrafts();
+loadCrmData();
+updateCrmBadge();
+loadContracts();
+loadTasks();
+loadTeam();
+loadReports();
+renderTranslationHistory();
+renderContracts();
+updateEmailPreview();
+renderContractDateLookup();
+renderTasks();
+renderTeam();
+renderReports();
+initExcelEditor();
+updateUI();
+renderRangeIdClients();
+calcNewCommission();
+calcManualTargetOnly();
+calcScenarioCompare();
+renderDashboard();
+}
+window.addEventListener('DOMContentLoaded', function () {
+loadTheme();
+applyLanguage();
+checkDateAndReset();
+loadAppData();
+startLiveClockAndMidnightSync();
+restorePersistentOfficeFile();
+setTimeout(hideSplashScreen, 180);
+let savedTplType = localStorage.getItem('emailTplType');
+let savedTplLang = localStorage.getItem('emailTplLang');
+if (savedTplType) document.getElementById('emailTemplateType').value = savedTplType;
+if (savedTplLang) document.getElementById('emailLang').value = savedTplLang;
+loadEmailTemplate();
+setTimeout(function () {
+if (typeof runAutoCleanup === 'function') runAutoCleanup();
+}, 3000);
+});
+document.addEventListener('visibilitychange', function () {
+if (!document.hidden) {
+renderLiveDateAndClock(true);
+}
+});
+window.addEventListener('load', hideSplashScreen);
+</script>
+</body>
+</html>
+
